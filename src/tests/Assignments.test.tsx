@@ -1,9 +1,11 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Assignments } from '../pages/Assignments';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
+import { prepareAssignmentAttachment } from '../utils/assignmentAttachment';
 
 vi.mock('../api/client', () => ({
   api: {
@@ -18,400 +20,825 @@ vi.mock('../contexts/AuthContext', () => ({
   useAuth: vi.fn(),
 }));
 
-const baseProfessorAssignments = [
+vi.mock('../data/courseCatalog', () => ({
+  COURSE_CATALOG: [
+    {
+      id: 'lesson-01',
+      title: 'Lesson 01 — Greetings & Verb To Be',
+      theme: 'Introductions',
+      isSequential: true,
+      order: 1,
+    },
+    {
+      id: 'lesson-02',
+      title: 'Lesson 02 — Daily Routines',
+      theme: 'Simple Present',
+      isSequential: true,
+      order: 2,
+    },
+  ],
+}));
+
+vi.mock('../utils/assignmentAttachment', () => ({
+  formatFileSize: vi.fn((bytes: number) => `${Math.round(bytes / 1024)} KB`),
+  prepareAssignmentAttachment: vi.fn(async (file: File) => ({
+    file,
+    wasCompressed: false,
+    originalSizeBytes: file.size,
+    finalSizeBytes: file.size,
+  })),
+}));
+
+const mockedApi = vi.mocked(api);
+const mockedUseAuth = vi.mocked(useAuth);
+const mockedPrepareAttachment = vi.mocked(prepareAssignmentAttachment);
+
+const mockStudents = [
+  { id: 'stu-1', name: 'Larissa Franco', email: 'larissa@email.com', isActive: true, subLevelId: 'sub-basic-1' },
+  { id: 'stu-2', name: 'Rafael Silva', email: 'rafael@email.com', isActive: true, subLevelId: 'sub-inter-1' },
+  { id: 'stu-inactive', name: 'João Inativo', email: 'joao@email.com', isActive: false, subLevelId: 'sub-basic-1' },
+];
+
+const mockLevels = [
   {
-    id: 'assign-1',
-    title: 'Homework — Verb To Be',
-    description: 'Escreva 5 frases afirmativas usando I am, You are e He/She is.',
-    dueDate: '2026-12-10T23:59:59Z',
-    catalogLessonId: 'first-step-01',
-    lessonId: null,
-    submissionsCount: 1,
-    pendingGradingCount: 1,
+    id: 'lvl-basic',
+    name: 'Basic',
+    subLevels: [
+      { id: 'sub-basic-1', name: 'Basic 1' },
+      { id: 'sub-basic-2', name: 'Basic 2' },
+    ],
   },
   {
-    id: 'assign-2',
-    title: 'Prática de Saudações',
-    description: 'Monte um pequeno diálogo de apresentação pessoal.',
-    dueDate: '2026-12-15T23:59:59Z',
-    catalogLessonId: 'first-step-02',
-    lessonId: null,
-    submissionsCount: 0,
-    pendingGradingCount: 0,
+    id: 'lvl-inter',
+    name: 'Intermediate',
+    subLevels: [{ id: 'sub-inter-1', name: 'Intermediate 1' }],
   },
 ];
 
-describe('Página Assignments (CRUD Completo e Sistema de Avaliação)', () => {
+function setProfessorAuth() {
+  mockedUseAuth.mockReturnValue({
+    user: {
+      id: 'prof-1',
+      name: 'Prof. Daniel',
+      email: 'daniel@t4english.com',
+      role: 'PROFESSOR',
+    },
+    token: 'fake-token',
+    isAuthenticated: true,
+    login: vi.fn(),
+    logout: vi.fn(),
+  } as unknown as ReturnType<typeof useAuth>);
+}
+
+function setStudentAuth(overrides?: { id?: string; subLevelId?: string | null }) {
+  mockedUseAuth.mockReturnValue({
+    user: {
+      id: overrides?.id ?? 'stu-1',
+      name: 'Larissa Franco',
+      email: 'larissa@email.com',
+      role: 'STUDENT',
+      subLevelId: overrides?.subLevelId !== undefined ? overrides.subLevelId : 'sub-basic-1',
+    },
+    token: 'fake-token',
+    isAuthenticated: true,
+    login: vi.fn(),
+    logout: vi.fn(),
+  } as unknown as ReturnType<typeof useAuth>);
+}
+
+function renderAssignments() {
+  return render(
+    <MemoryRouter>
+      <Assignments />
+    </MemoryRouter>
+  );
+}
+
+describe('Assignments Page — Cenários Completos', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.URL.createObjectURL = vi.fn(() => 'blob:http://localhost/fake-blob');
+    window.URL.revokeObjectURL = vi.fn();
+    window.open = vi.fn(() => ({} as Window));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  // =========================================================================
+  // 1. VISÃO DO PROFESSOR: LISTAGEM, DESTINATÁRIOS, MATERIAIS E FILTROS
+  // =========================================================================
+  describe('Visão do Professor — Listagem e Badges', () => {
+    it('exibe tarefas para todos, turma específica e aluno específico com contadores de visto', async () => {
+      setProfessorAuth();
 
-  const renderAssignments = () => {
-    return render(
-      <MemoryRouter>
-        <Assignments />
-      </MemoryRouter>
-    );
-  };
-
-  describe('CRUD Completo de Tarefas (Visão do Professor)', () => {
-    beforeEach(() => {
-      (useAuth as any).mockReturnValue({
-        user: { id: 'prof-1', name: 'Professor Daniel', role: 'PROFESSOR' },
-      });
-    });
-
-    it('READ: deve listar as tarefas cadastradas e filtrar por texto ou aula vinculada', async () => {
-      (api.get as any).mockResolvedValue({ data: baseProfessorAssignments });
-
-      renderAssignments();
-
-      await waitFor(() => {
-        expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-        expect(screen.getByText('Prática de Saudações')).toBeInTheDocument();
-      });
-
-      // Filtro por texto
-      const searchInput = screen.getByPlaceholderText(/Buscar tarefa por título ou instrução/i);
-      fireEvent.change(searchInput, { target: { value: 'Saudações' } });
-
-      expect(screen.getByText('Prática de Saudações')).toBeInTheDocument();
-      expect(screen.queryByText('Homework — Verb To Be')).not.toBeInTheDocument();
-
-      // Limpa busca e filtra por aula do catálogo
-      fireEvent.change(searchInput, { target: { value: '' } });
-      const lessonSelect = screen.getByLabelText(/Filtrar tarefas por aula/i);
-      fireEvent.change(lessonSelect, { target: { value: 'first-step-01' } });
-
-      expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-      expect(screen.queryByText('Prática de Saudações')).not.toBeInTheDocument();
-    });
-
-    it('CREATE: deve criar uma nova tarefa vinculada a uma lição do catálogo', async () => {
-      let currentList = [...baseProfessorAssignments];
-
-      (api.get as any).mockImplementation((url: string) => {
+      mockedApi.get.mockImplementation(async (url: string) => {
         if (url === '/Assignment') {
-          return Promise.resolve({ data: currentList });
-        }
-        return Promise.resolve({ data: [] });
-      });
-
-      (api.post as any).mockImplementation((url: string, payload: any) => {
-        if (url === '/Assignment') {
-          currentList = [
-            ...currentList,
-            {
-              id: 'assign-3',
-              title: payload.title,
-              description: payload.description,
-              dueDate: payload.dueDate,
-              catalogLessonId: payload.catalogLessonId,
-              lessonId: null,
-              submissionsCount: 0,
-              pendingGradingCount: 0,
-            },
-          ];
-          return Promise.resolve({ data: { id: 'assign-3' } });
-        }
-        return Promise.resolve({ data: {} });
-      });
-
-      const { container } = renderAssignments();
-
-      await waitFor(() => {
-        expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: /Nova Tarefa/i }));
-
-      const titleInput = screen.getByPlaceholderText(/Ex: Homework — Verb To Be/i);
-      const descInput = screen.getByPlaceholderText(/Descreva o exercício/i);
-      const dateInput = container.querySelector('input[type="date"]') as HTMLInputElement;
-
-      fireEvent.change(titleInput, { target: { value: 'Articles A / An' } });
-      fireEvent.change(descInput, { target: { value: 'Complete a lista com A ou An.' } });
-      fireEvent.change(dateInput, { target: { value: '2026-12-20' } });
-
-      fireEvent.click(screen.getByRole('button', { name: /Salvar Tarefa/i }));
-
-      await waitFor(() => {
-        expect(api.post).toHaveBeenCalledWith('/Assignment', {
-          title: 'Articles A / An',
-          description: 'Complete a lista com A ou An.',
-          dueDate: expect.any(String),
-          catalogLessonId: 'first-step-sumario',
-          lessonId: null,
-        });
-        expect(screen.getByText('Nova tarefa publicada com sucesso!')).toBeInTheDocument();
-        expect(screen.getByText('Articles A / An')).toBeInTheDocument();
-      });
-    });
-
-    it('UPDATE: deve editar uma tarefa existente e atualizar os dados na tela', async () => {
-      let currentList = [...baseProfessorAssignments];
-
-      (api.get as any).mockImplementation(() => Promise.resolve({ data: currentList }));
-      (api.put as any).mockImplementation((url: string, payload: any) => {
-        if (url === '/Assignment/assign-1') {
-          currentList = currentList.map((item) =>
-            item.id === 'assign-1'
-              ? { ...item, title: payload.title, description: payload.description }
-              : item
-          );
-        }
-        return Promise.resolve({ data: {} });
-      });
-
-      renderAssignments();
-
-      await waitFor(() => {
-        expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-      });
-
-      const editButtons = screen.getAllByTitle('Editar Tarefa');
-      fireEvent.click(editButtons[0]);
-
-      expect(screen.getByRole('heading', { name: 'Editar Tarefa' })).toBeInTheDocument();
-
-      const titleInput = screen.getByDisplayValue('Homework — Verb To Be');
-      fireEvent.change(titleInput, {
-        target: { value: 'Homework — Verb To Be (Revisado)' },
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: /Salvar Tarefa/i }));
-
-      await waitFor(() => {
-        expect(api.put).toHaveBeenCalledWith(
-          '/Assignment/assign-1',
-          expect.objectContaining({
-            title: 'Homework — Verb To Be (Revisado)',
-            catalogLessonId: 'first-step-01',
-          })
-        );
-        expect(screen.getByText('Tarefa atualizada com sucesso!')).toBeInTheDocument();
-        expect(screen.getByText('Homework — Verb To Be (Revisado)')).toBeInTheDocument();
-      });
-    });
-
-    it('DELETE: deve excluir a tarefa após confirmação do professor', async () => {
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
-      (api.get as any).mockResolvedValue({ data: baseProfessorAssignments });
-      (api.delete as any).mockResolvedValue({ data: {} });
-
-      renderAssignments();
-
-      await waitFor(() => {
-        expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-      });
-
-      const deleteButtons = screen.getAllByTitle('Excluir Tarefa');
-      fireEvent.click(deleteButtons[0]);
-
-      await waitFor(() => {
-        expect(api.delete).toHaveBeenCalledWith('/Assignment/assign-1');
-        expect(screen.getByText('Tarefa excluída com sucesso.')).toBeInTheDocument();
-        expect(screen.queryByText('Homework — Verb To Be')).not.toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Sistema de Entrega e Avaliação (Fluxo Aluno <-> Professor)', () => {
-    it('ALUNO (Envio): deve validar resposta vazia e enviar resposta escrita com sucesso', async () => {
-      (useAuth as any).mockReturnValue({
-        user: { id: 'student-1', name: 'Larissa Almeida', role: 'STUDENT' },
-      });
-
-      let studentAssignments = [
-        {
-          id: 'assign-1',
-          title: 'Homework — Verb To Be',
-          description: 'Escreva 3 frases usando o verbo To Be.',
-          dueDate: '2026-12-10T23:59:59Z',
-          catalogLessonId: 'first-step-01',
-          lessonId: null,
-          submissionId: null,
-          status: 'Pending',
-          answerText: null,
-          attachmentFileName: null,
-          submittedAt: null,
-          grade: null,
-          professorFeedback: null,
-        },
-      ];
-
-      (api.get as any).mockImplementation(() => Promise.resolve({ data: studentAssignments }));
-      (api.post as any).mockImplementation((url: string) => {
-        if (url === '/Assignment/assign-1/submit') {
-          studentAssignments = [
-            {
-              ...studentAssignments[0],
-              submissionId: 'sub-101',
-              status: 'Submitted',
-              answerText: 'I am a student. She is my teacher. We are ready!',
-              submittedAt: '2026-11-26T16:00:00Z',
-            },
-          ];
-        }
-        return Promise.resolve({ data: {} });
-      });
-
-      renderAssignments();
-
-      await waitFor(() => {
-        expect(screen.getByText('Pendentes (1)')).toBeInTheDocument();
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: /Responder Tarefa/i }));
-
-      // Tenta enviar em branco -> deve bloquear e exibir alerta
-      fireEvent.click(screen.getByRole('button', { name: /Enviar Tarefa/i }));
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        /Escreva uma resposta ou anexe um arquivo PDF\/Foto antes de enviar/i
-      );
-      expect(api.post).not.toHaveBeenCalled();
-
-      // Preenche resposta escrita e envia
-      const answerField = screen.getByLabelText(/Sua resposta ou link de apoio/i);
-      fireEvent.change(answerField, {
-        target: { value: 'I am a student. She is my teacher. We are ready!' },
-      });
-
-      fireEvent.click(screen.getByRole('button', { name: /Enviar Tarefa/i }));
-
-      await waitFor(() => {
-        expect(api.post).toHaveBeenCalledTimes(1);
-        const [calledUrl, sentFormData] = (api.post as any).mock.calls[0];
-        expect(calledUrl).toBe('/Assignment/assign-1/submit');
-        expect(sentFormData).toBeInstanceOf(FormData);
-        expect((sentFormData as FormData).get('answerText')).toBe(
-          'I am a student. She is my teacher. We are ready!'
-        );
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Tarefa enviada com sucesso!')).toBeInTheDocument();
-        expect(screen.getByText('Aguardando Correção')).toBeInTheDocument();
-        expect(screen.getByText('Entregues (1)')).toBeInTheDocument();
-      });
-    });
-
-    it('PROFESSOR (Correção): deve validar faixa da nota (0-10) e salvar nota com comentário', async () => {
-      (useAuth as any).mockReturnValue({
-        user: { id: 'prof-1', name: 'Professor Daniel', role: 'PROFESSOR' },
-      });
-
-      (api.get as any).mockImplementation((url: string) => {
-        if (url === '/Assignment') {
-          return Promise.resolve({ data: baseProfessorAssignments });
-        }
-        if (url === '/Assignment/assign-1/submissions') {
-          return Promise.resolve({
+          return {
             data: [
               {
-                id: 'sub-101',
-                studentId: 'student-1',
-                studentName: 'Larissa Almeida',
-                studentEmail: 'larissa@t4english.com',
-                answerText: 'I am a student. She is my teacher. We are ready!',
-                attachmentFileName: null,
-                submittedAt: '2026-11-26T16:00:00Z',
-                grade: null,
-                professorFeedback: null,
+                id: 'task-all',
+                title: 'Homework Geral',
+                instructions: 'Faça os exercícios 1 a 5.',
+                dueDate: '2026-12-20T23:59:59Z',
+                catalogLessonId: 'lesson-01',
+                targetType: 'all',
+                submissionsCount: 3,
+                pendingGradingCount: 1,
+              },
+              {
+                id: 'task-class',
+                title: 'Homework Turma Basic 1',
+                description: 'Leia o texto anexo e responda.',
+                dueDate: '2026-12-22T23:59:59Z',
+                catalogLessonId: 'lesson-01',
+                subLevelId: 'sub-basic-1',
+                professorAttachmentFileName: 'reading-basic1.docx',
+                submissionsCount: 2,
+                pendingGradingCount: 0,
+              },
+              {
+                id: 'task-student',
+                title: 'Reforço Individual',
+                description: 'Pratique pronúncia dos verbos.',
+                dueDate: '2026-12-25T23:59:59Z',
+                catalogLessonId: 'lesson-02',
+                studentId: 'stu-1',
+                submissionsCount: 1,
+                pendingGradingCount: 1,
               },
             ],
-          });
+          };
         }
-        return Promise.resolve({ data: [] });
+        if (url === '/Student') return { data: mockStudents };
+        if (url === '/Level') return { data: mockLevels };
+        return { data: [] };
       });
-
-      (api.post as any).mockResolvedValue({ data: {} });
 
       renderAssignments();
 
-      await waitFor(() => {
-        expect(screen.getByText('Homework — Verb To Be')).toBeInTheDocument();
-      });
+      expect(await screen.findByText('Gerenciamento de Tarefas')).toBeInTheDocument();
 
-      // Abre o modal de entregas da primeira tarefa
-      fireEvent.click(screen.getByRole('button', { name: /Entregas \(1\)/i }));
+      // Badges de destinatários
+      expect(screen.getByText('Todos os alunos')).toBeInTheDocument();
+      expect(screen.getByText('Turma: Basic - Basic 1')).toBeInTheDocument();
+      expect(screen.getByText('Aluno: Larissa Franco')).toBeInTheDocument();
 
-      await waitFor(() => {
-        expect(screen.getByText('Larissa Almeida')).toBeInTheDocument();
-        expect(
-          screen.getByText('I am a student. She is my teacher. We are ready!')
-        ).toBeInTheDocument();
-      });
+      // Instruções (lidas tanto de `instructions` quanto de `description`)
+      expect(screen.getByText('Faça os exercícios 1 a 5.')).toBeInTheDocument();
+      expect(screen.getByText('Leia o texto anexo e responda.')).toBeInTheDocument();
 
-      const gradeInput = screen.getByLabelText(/Nota de Larissa Almeida/i);
-      const feedbackInput = screen.getByLabelText(/Comentário para Larissa Almeida/i);
-      const saveGradeBtn = screen.getByRole('button', { name: /Salvar Nota/i });
+      // Material anexado pelo professor
+      expect(screen.getByText('reading-basic1.docx')).toBeInTheDocument();
 
-      // Tenta lançar nota fora da escala (12)
-      fireEvent.change(gradeInput, { target: { value: '12' } });
-      fireEvent.click(saveGradeBtn);
-
-      expect(screen.getByText('Informe uma nota válida entre 0 e 10.')).toBeInTheDocument();
-      expect(api.post).not.toHaveBeenCalled();
-
-      // Lança nota válida (9.5) e comentário de feedback
-      fireEvent.change(gradeInput, { target: { value: '9.5' } });
-      fireEvent.change(feedbackInput, {
-        target: { value: 'Excelente construção das frases no afirmativo!' },
-      });
-      fireEvent.click(saveGradeBtn);
-
-      await waitFor(() => {
-        expect(api.post).toHaveBeenCalledWith('/Assignment/submissions/sub-101/grade', {
-          grade: 9.5,
-          professorFeedback: 'Excelente construção das frases no afirmativo!',
-        });
-        expect(screen.getByText('Avaliação salva com sucesso!')).toBeInTheDocument();
-        expect(screen.getByText('Avaliada: 9.5/10')).toBeInTheDocument();
-      });
+      // Contadores de entregas com e sem visto
+      expect(screen.getByText('Entregas (3) • 1 sem visto')).toBeInTheDocument();
+      expect(screen.getByText('Entregas (2)')).toBeInTheDocument();
+      expect(screen.getByText('Entregas (1) • 1 sem visto')).toBeInTheDocument();
     });
 
-    it('ALUNO (Resultado): deve exibir a nota e o feedback do professor na aba Avaliadas', async () => {
-      (useAuth as any).mockReturnValue({
-        user: { id: 'student-1', name: 'Larissa Almeida', role: 'STUDENT' },
+    it('filtra tarefas por busca textual e por aula vinculada', async () => {
+      const user = userEvent.setup();
+      setProfessorAuth();
+
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') {
+          return {
+            data: [
+              {
+                id: 't1',
+                title: 'Verb To Be Practice',
+                description: 'Completar frases',
+                catalogLessonId: 'lesson-01',
+                dueDate: '2026-12-20T23:59:59Z',
+              },
+              {
+                id: 't2',
+                title: 'Simple Present Routine',
+                description: 'Escrever rotina diária',
+                catalogLessonId: 'lesson-02',
+                dueDate: '2026-12-21T23:59:59Z',
+              },
+            ],
+          };
+        }
+        if (url === '/Student') return { data: mockStudents };
+        if (url === '/Level') return { data: mockLevels };
+        return { data: [] };
       });
 
-      (api.get as any).mockResolvedValue({
+      renderAssignments();
+      await screen.findByText('Verb To Be Practice');
+
+      // Filtro por texto
+      const searchInput = screen.getByPlaceholderText(/buscar tarefa por título ou instrução/i);
+      await user.type(searchInput, 'Simple Present');
+
+      expect(screen.queryByText('Verb To Be Practice')).not.toBeInTheDocument();
+      expect(screen.getByText('Simple Present Routine')).toBeInTheDocument();
+
+      // Limpa busca e filtra por aula
+      await user.clear(searchInput);
+      const lessonSelect = screen.getByLabelText('Filtrar tarefas por aula');
+      await user.selectOptions(lessonSelect, 'lesson-01');
+
+      expect(screen.getByText('Verb To Be Practice')).toBeInTheDocument();
+      expect(screen.queryByText('Simple Present Routine')).not.toBeInTheDocument();
+    });
+  });
+
+  // =========================================================================
+  // 2. VISÃO DO PROFESSOR: CRIAÇÃO, DESTINATÁRIOS E ANEXO DOCX/PDF
+  // =========================================================================
+  describe('Visão do Professor — Criação e Edição de Tarefas', () => {
+    beforeEach(() => {
+      setProfessorAuth();
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') return { data: [] };
+        if (url === '/Student') return { data: mockStudents };
+        if (url === '/Level') return { data: mockLevels };
+        return { data: [] };
+      });
+      mockedApi.post.mockResolvedValue({ data: { id: 'new-task-1' } });
+    });
+
+    it('cria tarefa para TODOS os alunos com anexo DOCX e instruções', async () => {
+      const user = userEvent.setup();
+      const { container } = renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /nova tarefa/i }));
+
+      await user.type(
+        screen.getByPlaceholderText(/Homework — Verb To Be/i),
+        'Atividade Geral DOCX'
+      );
+      await user.type(
+        screen.getByPlaceholderText(/Descreva o exercício/i),
+        'Baixe o DOCX, preencha e envie em PDF.'
+      );
+
+      const docxFile = new File(['conteudo docx'], 'lista-exercicios.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      const fileInput = container.querySelector('#professor-material-file') as HTMLInputElement;
+      await user.upload(fileInput, docxFile);
+
+      expect(screen.getByText(/lista-exercicios\.docx/i)).toBeInTheDocument();
+
+      const dateInput = container.querySelector('input[type="date"]') as HTMLInputElement;
+      fireEvent.change(dateInput, { target: { value: '2026-12-15' } });
+
+      await user.click(screen.getByRole('button', { name: /salvar tarefa/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.post).toHaveBeenCalledTimes(1);
+      });
+
+      const [endpoint, formData] = mockedApi.post.mock.calls[0];
+      expect(endpoint).toBe('/Assignment');
+      expect(formData).toBeInstanceOf(FormData);
+
+      const fd = formData as FormData;
+      expect(fd.get('title')).toBe('Atividade Geral DOCX');
+      expect(fd.get('description')).toBe('Baixe o DOCX, preencha e envie em PDF.');
+      expect(fd.get('instructions')).toBe('Baixe o DOCX, preencha e envie em PDF.');
+      expect(fd.get('targetType')).toBe('all');
+      expect(fd.get('studentId')).toBeNull();
+      expect(fd.get('subLevelId')).toBeNull();
+      expect((fd.get('file') as File).name).toBe('lista-exercicios.docx');
+    });
+
+    it('cria tarefa direcionada a uma TURMA / NÍVEL específico com anexo PDF', async () => {
+      const user = userEvent.setup();
+      const { container } = renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /nova tarefa/i }));
+
+      await user.type(
+        screen.getByPlaceholderText(/Homework — Verb To Be/i),
+        'Tarefa Exclusiva Basic 1'
+      );
+
+      // Seleciona "Turma / Nível"
+      await user.click(screen.getByRole('button', { name: 'Turma / Nível' }));
+
+      const subLevelSelect = screen.getByDisplayValue('Selecione a turma / nível...');
+      await user.selectOptions(subLevelSelect, 'sub-basic-1');
+
+      await user.type(
+        screen.getByPlaceholderText(/Descreva o exercício/i),
+        'Exercício focado na turma Basic 1.'
+      );
+
+      const pdfFile = new File(['%PDF-1.4'], 'guia-turma.pdf', { type: 'application/pdf' });
+      const fileInput = container.querySelector('#professor-material-file') as HTMLInputElement;
+      await user.upload(fileInput, pdfFile);
+
+      const dateInput = container.querySelector('input[type="date"]') as HTMLInputElement;
+      fireEvent.change(dateInput, { target: { value: '2026-12-18' } });
+
+      await user.click(screen.getByRole('button', { name: /salvar tarefa/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.post).toHaveBeenCalledTimes(1);
+      });
+
+      const fd = mockedApi.post.mock.calls[0][1] as FormData;
+      expect(fd.get('targetType')).toBe('subLevel');
+      expect(fd.get('subLevelId')).toBe('sub-basic-1');
+      expect(fd.get('studentId')).toBeNull();
+      expect((fd.get('file') as File).name).toBe('guia-turma.pdf');
+    });
+
+    it('cria tarefa direcionada a um ALUNO ESPECÍFICO e não lista alunos inativos', async () => {
+      const user = userEvent.setup();
+      const { container } = renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /nova tarefa/i }));
+
+      await user.type(
+        screen.getByPlaceholderText(/Homework — Verb To Be/i),
+        'Reforço Personalizado Larissa'
+      );
+
+      // Seleciona "Aluno Específico"
+      await user.click(screen.getByRole('button', { name: 'Aluno Específico' }));
+
+      const studentSelect = screen.getByDisplayValue('Selecione o aluno...');
+      // Aluno inativo não deve aparecer
+      expect(within(studentSelect).queryByText(/João Inativo/i)).not.toBeInTheDocument();
+
+      await user.selectOptions(studentSelect, 'stu-1');
+
+      await user.type(
+        screen.getByPlaceholderText(/Descreva o exercício/i),
+        'Revisar irregular verbs.'
+      );
+
+      const dateInput = container.querySelector('input[type="date"]') as HTMLInputElement;
+      fireEvent.change(dateInput, { target: { value: '2026-12-19' } });
+
+      await user.click(screen.getByRole('button', { name: /salvar tarefa/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.post).toHaveBeenCalledTimes(1);
+      });
+
+      const fd = mockedApi.post.mock.calls[0][1] as FormData;
+      expect(fd.get('targetType')).toBe('student');
+      expect(fd.get('studentId')).toBe('stu-1');
+      expect(fd.get('subLevelId')).toBeNull();
+    });
+
+    it('bloqueia arquivos inválidos (ex: imagem ou > 10MB) no anexo do professor', async () => {
+      const user = userEvent.setup();
+      const { container } = renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /nova tarefa/i }));
+
+      const fileInput = container.querySelector('#professor-material-file') as HTMLInputElement;
+
+      // 1. Extensão não permitida (.png)
+      const invalidImage = new File(['img'], 'foto.png', { type: 'image/png' });
+      fireEvent.change(fileInput, { target: { files: [invalidImage] } });
+
+      expect(
+        await screen.findByText(/Formato inválido\. Selecione apenas arquivos DOCX, DOC ou PDF\./i)
+      ).toBeInTheDocument();
+
+      // 2. Arquivo maior que 10 MB
+      const oversizedPdf = new File(['x'], 'gigante.pdf', { type: 'application/pdf' });
+      Object.defineProperty(oversizedPdf, 'size', { value: 11 * 1024 * 1024 });
+      fireEvent.change(fileInput, { target: { files: [oversizedPdf] } });
+
+      expect(
+        await screen.findByText(/O arquivo excede o tamanho máximo permitido de 10 MB\./i)
+      ).toBeInTheDocument();
+    });
+
+    it('permite editar tarefa existente, remover anexo do professor e excluir tarefa', async () => {
+      const user = userEvent.setup();
+
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') {
+          return {
+            data: [
+              {
+                id: 'task-edit-1',
+                title: 'Tarefa Original',
+                description: 'Instrução original',
+                dueDate: '2026-12-20T23:59:59Z',
+                catalogLessonId: 'lesson-01',
+                studentId: 'stu-1',
+                professorAttachmentFileName: 'apostila-antiga.pdf',
+                submissionsCount: 0,
+                pendingGradingCount: 0,
+              },
+            ],
+          };
+        }
+        if (url === '/Student') return { data: mockStudents };
+        if (url === '/Level') return { data: mockLevels };
+        return { data: [] };
+      });
+      mockedApi.put.mockResolvedValue({ data: {} });
+      mockedApi.delete.mockResolvedValue({ data: {} });
+
+      renderAssignments();
+
+      expect(await screen.findByText('Tarefa Original')).toBeInTheDocument();
+
+      // Abre edição
+      await user.click(screen.getByTitle('Editar Tarefa'));
+      expect(screen.getByText(/Arquivo atual: apostila-antiga\.pdf/i)).toBeInTheDocument();
+
+      // Remove arquivo anexado e altera título
+      await user.click(screen.getByRole('button', { name: /remover arquivo anexado/i }));
+      const titleInput = screen.getByDisplayValue('Tarefa Original');
+      await user.clear(titleInput);
+      await user.type(titleInput, 'Tarefa Editada');
+
+      await user.click(screen.getByRole('button', { name: /salvar tarefa/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.put).toHaveBeenCalledTimes(1);
+      });
+
+      const [putUrl, putData] = mockedApi.put.mock.calls[0];
+      expect(putUrl).toBe('/Assignment/task-edit-1');
+      expect((putData as FormData).get('title')).toBe('Tarefa Editada');
+      expect((putData as FormData).get('removeAttachment')).toBe('true');
+
+      // Exclui tarefa
+      await user.click(screen.getByTitle('Excluir Tarefa'));
+      await waitFor(() => {
+        expect(mockedApi.delete).toHaveBeenCalledWith('/Assignment/task-edit-1');
+      });
+    });
+  });
+
+  // =========================================================================
+  // 3. VISÃO DO PROFESSOR: ENTREGAS COM VISTO E SEM VISTO (SEM NOTA)
+  // =========================================================================
+  describe('Visão do Professor — Sistema de Visto (Sem Nota)', () => {
+    it('lista entregas com visto e sem visto, oculta campos de nota e registra visto', async () => {
+      const user = userEvent.setup();
+      setProfessorAuth();
+
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') {
+          return {
+            data: [
+              {
+                id: 'task-visto-1',
+                title: 'Writing Task 01',
+                description: 'Escreva um parágrafo sobre sua rotina.',
+                dueDate: '2026-12-20T23:59:59Z',
+                catalogLessonId: 'lesson-01',
+                submissionsCount: 2,
+                pendingGradingCount: 1,
+              },
+            ],
+          };
+        }
+        if (url === '/Student') return { data: mockStudents };
+        if (url === '/Level') return { data: mockLevels };
+        if (url === '/Assignment/task-visto-1/submissions') {
+          return {
+            data: [
+              {
+                id: 'sub-pending',
+                studentId: 'stu-1',
+                studentName: 'Larissa Franco',
+                studentEmail: 'larissa@email.com',
+                answerText: 'I wake up at 7 AM every day.',
+                attachmentFileName: 'redacao-larissa.pdf',
+                isSeen: false,
+                professorFeedback: null,
+              },
+              {
+                id: 'sub-seen',
+                studentId: 'stu-2',
+                studentName: 'Rafael Silva',
+                studentEmail: 'rafael@email.com',
+                answerText: 'I work from home.',
+                attachmentFileName: null,
+                isSeen: true,
+                professorFeedback: 'Excelente estrutura!',
+              },
+            ],
+          };
+        }
+        if (url === '/Assignment/submissions/sub-pending/file') {
+          return { data: new Blob(['pdf-content'], { type: 'application/pdf' }) };
+        }
+        return { data: [] };
+      });
+
+      mockedApi.post.mockResolvedValue({ data: {} });
+
+      renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /Entregas \(2\) • 1 sem visto/i }));
+
+      expect(await screen.findByText('Entregas — Writing Task 01')).toBeInTheDocument();
+
+      // Garante que NÃO existe nenhum input numérico de nota (0-10)
+      expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+      expect(screen.queryByPlaceholderText(/nota/i)).not.toBeInTheDocument();
+
+      // Verifica status "Aguardando Visto" (Larissa) e "Visto ✓" (Rafael)
+      expect(screen.getByText('Aguardando Visto')).toBeInTheDocument();
+      expect(screen.getByText('Visto ✓')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Dar Visto/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Atualizar Visto/i })).toBeInTheDocument();
+
+      // Abre anexo enviado pelo aluno
+      await user.click(
+        screen.getByRole('button', { name: /Visualizar \/ Baixar: redacao-larissa\.pdf/i })
+      );
+      await waitFor(() => {
+        expect(mockedApi.get).toHaveBeenCalledWith(
+          '/Assignment/submissions/sub-pending/file',
+          { responseType: 'blob' }
+        );
+      });
+
+      // Preenche observação opcional e clica em "Dar Visto" para Larissa
+      const feedbackInput = screen.getByLabelText('Observação para Larissa Franco');
+      await user.type(feedbackInput, 'Muito bem, visto conferido!');
+      await user.click(screen.getByRole('button', { name: /Dar Visto/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.post).toHaveBeenCalledWith(
+          '/Assignment/submissions/sub-pending/grade',
+          {
+            isSeen: true,
+            seen: true,
+            grade: 10,
+            professorFeedback: 'Muito bem, visto conferido!',
+          }
+        );
+      });
+
+      expect(await screen.findByText('Visto registrado com sucesso!')).toBeInTheDocument();
+      expect(screen.queryByText('Aguardando Visto')).not.toBeInTheDocument();
+    });
+
+    it('exibe mensagem informativa quando nenhum aluno entregou a tarefa', async () => {
+      const user = userEvent.setup();
+      setProfessorAuth();
+
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') {
+          return {
+            data: [
+              {
+                id: 'task-empty',
+                title: 'Tarefa Sem Entregas',
+                description: 'Aguardando envios.',
+                dueDate: '2026-12-20T23:59:59Z',
+                catalogLessonId: 'lesson-01',
+                submissionsCount: 0,
+                pendingGradingCount: 0,
+              },
+            ],
+          };
+        }
+        if (url === '/Student') return { data: [] };
+        if (url === '/Level') return { data: [] };
+        if (url === '/Assignment/task-empty/submissions') return { data: [] };
+        return { data: [] };
+      });
+
+      renderAssignments();
+
+      await user.click(await screen.findByRole('button', { name: /Entregas \(0\)/i }));
+      expect(await screen.findByText('Nenhum aluno enviou esta tarefa ainda.')).toBeInTheDocument();
+    });
+  });
+
+  // =========================================================================
+  // 4. VISÃO DO ALUNO: SEGMENTAÇÃO DE PÚBLICO, INSTRUÇÕES, DOWNLOAD E ENVIO
+  // =========================================================================
+  describe('Visão do Aluno — Segmentação, Instruções, Download e Entrega', () => {
+    it('exibe apenas tarefas de todos, da turma do aluno ou individuais do aluno', async () => {
+      setStudentAuth({ id: 'stu-1', subLevelId: 'sub-basic-1' });
+
+      mockedApi.get.mockResolvedValue({
         data: [
           {
-            id: 'assign-1',
-            title: 'Homework — Verb To Be',
-            description: 'Escreva 3 frases usando o verbo To Be.',
-            dueDate: '2026-12-10T23:59:59Z',
-            catalogLessonId: 'first-step-01',
-            lessonId: null,
-            submissionId: 'sub-101',
-            status: 'Graded',
-            answerText: 'I am a student. She is my teacher. We are ready!',
-            attachmentFileName: null,
-            submittedAt: '2026-11-26T16:00:00Z',
-            grade: 9.5,
-            professorFeedback: 'Excelente construção das frases no afirmativo!',
+            id: 't-all',
+            title: 'Tarefa Para Todos',
+            instructions: 'Instrução geral visível para todos.',
+            status: 'Pending',
+            catalogLessonId: 'lesson-01',
+          },
+          {
+            id: 't-my-class',
+            title: 'Tarefa Minha Turma Basic 1',
+            description: 'Instrução exclusiva da Basic 1.',
+            subLevelId: 'sub-basic-1',
+            status: 'Pending',
+            catalogLessonId: 'lesson-01',
+          },
+          {
+            id: 't-other-class',
+            title: 'Tarefa Outra Turma Intermediate',
+            description: 'Não deve aparecer para Basic 1.',
+            subLevelId: 'sub-inter-1',
+            status: 'Pending',
+            catalogLessonId: 'lesson-02',
+          },
+          {
+            id: 't-my-individual',
+            title: 'Tarefa Individual Larissa',
+            description: 'Instrução individual da Larissa.',
+            studentId: 'stu-1',
+            status: 'Submitted',
+            answerText: 'Minha resposta enviada.',
+            catalogLessonId: 'lesson-01',
+          },
+          {
+            id: 't-other-student',
+            title: 'Tarefa Individual Outro Aluno',
+            description: 'Não deve aparecer para Larissa.',
+            studentId: 'stu-2',
+            status: 'Pending',
+            catalogLessonId: 'lesson-01',
           },
         ],
       });
 
       renderAssignments();
 
-      await waitFor(() => {
-        expect(screen.getByText('Avaliadas (1)')).toBeInTheDocument();
+      expect(await screen.findByText('Minhas Tarefas')).toBeInTheDocument();
+
+      // Visíveis
+      expect(screen.getByText('Tarefa Para Todos')).toBeInTheDocument();
+      expect(screen.getByText('Tarefa Minha Turma Basic 1')).toBeInTheDocument();
+      expect(screen.getByText('Tarefa Individual Larissa')).toBeInTheDocument();
+
+      // Ocultas (outra turma / outro aluno)
+      expect(screen.queryByText('Tarefa Outra Turma Intermediate')).not.toBeInTheDocument();
+      expect(screen.queryByText('Tarefa Individual Outro Aluno')).not.toBeInTheDocument();
+
+      // Instruções renderizadas nos cards
+      expect(screen.getByText('Instrução geral visível para todos.')).toBeInTheDocument();
+      expect(screen.getByText('Instrução exclusiva da Basic 1.')).toBeInTheDocument();
+      expect(screen.getByText('Instrução individual da Larissa.')).toBeInTheDocument();
+    });
+
+    it('filtra abas do aluno (Pendentes, Entregues sem visto, Com Visto) e exibe observação do professor', async () => {
+      const user = userEvent.setup();
+      setStudentAuth();
+
+      mockedApi.get.mockResolvedValue({
+        data: [
+          {
+            id: 't-pend',
+            title: 'Atividade Pendente',
+            description: 'Resolver até sexta.',
+            status: 'Pending',
+            catalogLessonId: 'lesson-01',
+          },
+          {
+            id: 't-sub',
+            title: 'Atividade Entregue Sem Visto',
+            description: 'Enviada aguardando professor.',
+            status: 'Submitted',
+            answerText: 'Resposta enviada.',
+            catalogLessonId: 'lesson-01',
+          },
+          {
+            id: 't-seen',
+            title: 'Atividade Já Vistada',
+            description: 'Conferida pelo professor.',
+            status: 'Seen',
+            isSeen: true,
+            answerText: 'Resposta final.',
+            professorFeedback: 'Ótimo trabalho, visto dado!',
+            catalogLessonId: 'lesson-02',
+          },
+        ],
       });
 
-      fireEvent.click(screen.getByRole('button', { name: /Avaliadas \(1\)/i }));
+      renderAssignments();
 
-      expect(screen.getByText('Nota: 9.5/10')).toBeInTheDocument();
+      await screen.findByText('Atividade Pendente');
+
+      // Verifica badges
+      expect(screen.getByText('Pendente')).toBeInTheDocument();
+      expect(screen.getByText('Aguardando Visto')).toBeInTheDocument();
+      expect(screen.getByText('Visto ✓')).toBeInTheDocument();
+      expect(screen.getByText(/Ótimo trabalho, visto dado!/i)).toBeInTheDocument();
+
+      // Aba Pendentes
+      await user.click(screen.getByRole('button', { name: 'Pendentes (1)' }));
+      expect(screen.getByText('Atividade Pendente')).toBeInTheDocument();
+      expect(screen.queryByText('Atividade Entregue Sem Visto')).not.toBeInTheDocument();
+      expect(screen.queryByText('Atividade Já Vistada')).not.toBeInTheDocument();
+
+      // Aba Entregues (sem visto)
+      await user.click(screen.getByRole('button', { name: 'Entregues (1)' }));
+      expect(screen.getByText('Atividade Entregue Sem Visto')).toBeInTheDocument();
+      expect(screen.queryByText('Atividade Pendente')).not.toBeInTheDocument();
+
+      // Aba Com Visto
+      await user.click(screen.getByRole('button', { name: 'Com Visto (1)' }));
+      expect(screen.getByText('Atividade Já Vistada')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Reenviar \/ Atualizar/i })).toBeInTheDocument();
+    });
+
+    it('permite baixar DOCX/PDF do professor, exibe instruções no modal e envia resposta do aluno', async () => {
+      const user = userEvent.setup();
+      setStudentAuth();
+
+      mockedApi.get.mockImplementation(async (url: string) => {
+        if (url === '/Assignment') {
+          return {
+            data: [
+              {
+                id: 't-download-1',
+                title: 'Exercício com Apostila DOCX',
+                instructions: '1. Baixe o arquivo.\n2. Complete os exercícios.\n3. Envie aqui.',
+                professorAttachmentFileName: 'worksheet-lesson01.docx',
+                status: 'Pending',
+                catalogLessonId: 'lesson-01',
+                dueDate: '2026-12-30T23:59:59Z',
+              },
+            ],
+          };
+        }
+        if (url === '/Assignment/t-download-1/file') {
+          return {
+            data: new Blob(['docx-binary'], {
+              type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            }),
+          };
+        }
+        return { data: [] };
+      });
+
+      mockedApi.post.mockResolvedValue({ data: {} });
+
+      const { container } = renderAssignments();
+
+      // Download direto pelo card
+      const cardDownloadBtn = await screen.findByRole('button', {
+        name: /worksheet-lesson01\.docx/i,
+      });
+      await user.click(cardDownloadBtn);
+
+      await waitFor(() => {
+        expect(mockedApi.get).toHaveBeenCalledWith('/Assignment/t-download-1/file', {
+          responseType: 'blob',
+        });
+      });
+
+      // Abre modal de resposta
+      await user.click(screen.getByRole('button', { name: /Responder Tarefa/i }));
+
+      // Confirma que instruções e botão de download aparecem dentro do modal
       expect(
-        screen.getByText(/Excelente construção das frases no afirmativo!/i)
+        screen.getByRole('button', { name: /Baixar material: worksheet-lesson01\.docx/i })
       ).toBeInTheDocument();
+      expect(screen.getAllByText(/1\. Baixe o arquivo\./i).length).toBeGreaterThanOrEqual(2);
+
+      // Tenta enviar vazio -> exibe validação
+      await user.click(screen.getByRole('button', { name: /Enviar Tarefa/i }));
+      expect(
+        await screen.findByText(/Escreva uma resposta ou anexe um arquivo PDF\/Foto antes de enviar\./i)
+      ).toBeInTheDocument();
+
+      // Preenche texto + anexa PDF da resolução
+      await user.type(
+        screen.getByLabelText(/Sua resposta ou link de apoio/i),
+        'Segue minha atividade respondida em anexo.'
+      );
+
+      const studentPdf = new File(['%PDF'], 'minha-resolucao.pdf', { type: 'application/pdf' });
+      const studentFileInput = container.querySelector(
+        '#student-attachment-file'
+      ) as HTMLInputElement;
+      await user.upload(studentFileInput, studentPdf);
+
+      await waitFor(() => {
+        expect(mockedPrepareAttachment).toHaveBeenCalledWith(studentPdf);
+      });
+
+      await user.click(screen.getByRole('button', { name: /Enviar Tarefa/i }));
+
+      await waitFor(() => {
+        expect(mockedApi.post).toHaveBeenCalledTimes(1);
+      });
+
+      const [submitUrl, submitFormData] = mockedApi.post.mock.calls[0];
+      expect(submitUrl).toBe('/Assignment/t-download-1/submit');
+      const fd = submitFormData as FormData;
+      expect(fd.get('answerText')).toBe('Segue minha atividade respondida em anexo.');
+      expect((fd.get('file') as File).name).toBe('minha-resolucao.pdf');
+
+      expect(await screen.findByText('Tarefa enviada com sucesso!')).toBeInTheDocument();
     });
   });
 });

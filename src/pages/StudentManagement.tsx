@@ -27,6 +27,7 @@ import {
   X,
   ShieldAlert,
   BookOpen,
+  BookMarked,
   FileCheck2,
   BarChart3,
 } from 'lucide-react';
@@ -72,7 +73,16 @@ interface StudentValidationError {
   errors?: Record<string, string[]>;
 }
 
+interface EbookConfirmAction {
+  mode: 'grant-one' | 'revoke-one' | 'grant-all' | 'revoke-all';
+  ebookIds: string[];
+  ebookTitle?: string;
+}
+
 type StatusFilter = 'all' | 'active' | 'inactive';
+type EbookAccessFilter = 'all' | 'unlocked' | 'locked';
+
+const AVAILABLE_EBOOKS = COURSE_CATALOG.filter((item) => item.category === 'E-books');
 
 function getField(obj: Record<string, unknown>, keyName: string): unknown {
   const match = Object.keys(obj).find((k) => k.toLowerCase() === keyName.toLowerCase());
@@ -162,6 +172,15 @@ export function StudentManagement() {
     student: Student;
     breakdown: EngagementBreakdown;
   } | null>(null);
+
+  // Estados de Gerenciamento de E-books por Aluno
+  const [ebookManagerStudent, setEbookManagerStudent] = useState<Student | null>(null);
+  const [studentUnlockedEbooks, setStudentUnlockedEbooks] = useState<string[]>([]);
+  const [loadingStudentEbooks, setLoadingStudentEbooks] = useState(false);
+  const [ebookConfirmAction, setEbookConfirmAction] = useState<EbookConfirmAction | null>(null);
+  const [savingEbookAccess, setSavingEbookAccess] = useState(false);
+  const [ebookSearch, setEbookSearch] = useState('');
+  const [ebookAccessFilter, setEbookAccessFilter] = useState<EbookAccessFilter>('all');
 
   useEffect(() => {
     loadData();
@@ -284,6 +303,74 @@ export function StudentManagement() {
       setRefreshing(false);
     }
   }
+
+  // Abre o gerenciador de E-books de um aluno específico
+  const handleOpenEbookManager = async (student: Student) => {
+    setEbookManagerStudent(student);
+    setStudentUnlockedEbooks([]);
+    setEbookConfirmAction(null);
+    setEbookSearch('');
+    setEbookAccessFilter('all');
+    setLoadingStudentEbooks(true);
+
+    try {
+      const res = await api.get<string[]>(`/Student/${student.id}/ebooks`);
+      setStudentUnlockedEbooks(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Erro ao buscar e-books liberados para o aluno:', err);
+      setStudentUnlockedEbooks([]);
+    } finally {
+      setLoadingStudentEbooks(false);
+    }
+  };
+
+  // Executa a liberação ou bloqueio após o quadro de confirmação
+  const handleExecuteEbookAction = async () => {
+    if (!ebookManagerStudent || !ebookConfirmAction) return;
+
+    setSavingEbookAccess(true);
+    setFormSuccess('');
+
+    const isGrant =
+      ebookConfirmAction.mode === 'grant-one' || ebookConfirmAction.mode === 'grant-all';
+    const endpoint = isGrant
+      ? `/Student/${ebookManagerStudent.id}/ebooks/grant`
+      : `/Student/${ebookManagerStudent.id}/ebooks/revoke`;
+
+    try {
+      const res = await api.post<string[]>(endpoint, {
+        ebookIds: ebookConfirmAction.ebookIds,
+      });
+
+      if (Array.isArray(res.data)) {
+        setStudentUnlockedEbooks(res.data);
+      } else {
+        setStudentUnlockedEbooks((prev) =>
+          isGrant
+            ? Array.from(new Set([...prev, ...ebookConfirmAction.ebookIds]))
+            : prev.filter((id) => !ebookConfirmAction.ebookIds.includes(id))
+        );
+      }
+
+      const actionFeedbackMap: Record<EbookConfirmAction['mode'], string> = {
+        'grant-one': `E-book "${ebookConfirmAction.ebookTitle}" liberado para ${ebookManagerStudent.name}!`,
+        'revoke-one': `Acesso ao e-book "${ebookConfirmAction.ebookTitle}" bloqueado para ${ebookManagerStudent.name}.`,
+        'grant-all': `Todos os e-books foram liberados para ${ebookManagerStudent.name}!`,
+        'revoke-all': `Todos os e-books foram bloqueados para ${ebookManagerStudent.name}.`,
+      };
+
+      setFormSuccess(actionFeedbackMap[ebookConfirmAction.mode]);
+      setEbookConfirmAction(null);
+    } catch (err) {
+      console.error('Erro ao atualizar acesso aos e-books:', err);
+      const msg = isAxiosError<StudentValidationError>(err)
+        ? err.response?.data?.message
+        : undefined;
+      alert(msg || 'Não foi possível atualizar o acesso aos e-books do aluno.');
+    } finally {
+      setSavingEbookAccess(false);
+    }
+  };
 
   // Agrupa aulas concluídas por aluno
   const lessonsByStudent = useMemo(() => {
@@ -570,6 +657,28 @@ export function StudentManagement() {
     });
   }, [students, search, levelFilter, statusFilter, subLevels]);
 
+  const unlockedEbooksCount = useMemo(
+    () => AVAILABLE_EBOOKS.filter((eb) => studentUnlockedEbooks.includes(eb.id)).length,
+    [studentUnlockedEbooks]
+  );
+
+  const filteredModalEbooks = useMemo(() => {
+    const query = ebookSearch.trim().toLowerCase();
+
+    return AVAILABLE_EBOOKS.filter((ebook) => {
+      const isUnlocked = studentUnlockedEbooks.includes(ebook.id);
+
+      if (ebookAccessFilter === 'unlocked' && !isUnlocked) return false;
+      if (ebookAccessFilter === 'locked' && isUnlocked) return false;
+
+      if (!query) return true;
+      return (
+        ebook.title.toLowerCase().includes(query) ||
+        ebook.theme.toLowerCase().includes(query)
+      );
+    });
+  }, [ebookSearch, ebookAccessFilter, studentUnlockedEbooks]);
+
   if (loading) {
     return (
       <div style={{ color: 'var(--text-main)', fontWeight: 'bold', padding: '2rem' }}>
@@ -596,7 +705,7 @@ export function StudentManagement() {
             Gerenciamento de Alunos
           </h1>
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-            Cadastre, edite, gerencie permissões de acesso e acompanhe a evolução da turma.
+            Cadastre, edite, gerencie permissões de acesso, e-books e acompanhe a evolução da turma.
           </p>
         </div>
 
@@ -1061,31 +1170,36 @@ export function StudentManagement() {
                       </td>
 
                       <td style={{ padding: '0.85rem 0.75rem', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: '0.45rem' }}>
-                          {student.isActive && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyInvite(student.name, student.email, undefined, student.id)
-                              }
-                              title="Copiar dados de acesso"
-                              style={{
-                                backgroundColor: '#F4EFE6',
-                                border: '2px solid #181818',
-                                borderRadius: '6px',
-                                padding: '0.42rem',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                              }}
-                            >
-                              {copiedId === student.id ? (
-                                <Check size={16} color="#166534" />
-                              ) : (
-                                <Copy size={16} color="#181818" />
-                              )}
-                            </button>
-                          )}
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            gap: '0.45rem',
+                            flexWrap: 'wrap',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          {/* Botão de Gerenciar E-books do Aluno */}
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEbookManager(student)}
+                            title="Liberar ou bloquear E-books deste aluno"
+                            style={{
+                              backgroundColor: '#E0F2FE',
+                              color: '#075985',
+                              border: '2px solid #181818',
+                              borderRadius: '6px',
+                              padding: '0.42rem 0.6rem',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              fontWeight: 800,
+                              fontSize: '0.78rem',
+                            }}
+                          >
+                            <BookMarked size={15} />
+                            <span>E-books</span>
+                          </button>
 
                           <button
                             type="button"
@@ -1163,6 +1277,584 @@ export function StudentManagement() {
           </table>
         </div>
       </div>
+
+      {/* Modal Compacto e Escalável de Gerenciamento de E-books do Aluno */}
+      {ebookManagerStudent && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(24, 24, 24, 0.6)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: '1rem',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              backgroundColor: '#FFFFFF',
+              borderRadius: '16px',
+              border: '3px solid #181818',
+              padding: '1.5rem',
+              width: '100%',
+              maxWidth: '580px',
+              maxHeight: '88vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '7px 7px 0px #181818',
+            }}
+          >
+            {/* Topo Fixo do Modal */}
+            <div style={{ flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setEbookManagerStudent(null)}
+                title="Fechar"
+                style={{
+                  position: 'absolute',
+                  top: '14px',
+                  right: '14px',
+                  backgroundColor: '#F4EFE6',
+                  border: '2px solid #181818',
+                  borderRadius: '8px',
+                  width: '32px',
+                  height: '32px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={18} />
+              </button>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.65rem',
+                  marginBottom: '0.35rem',
+                  paddingRight: '2rem',
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: '#E0F2FE',
+                    border: '2px solid #181818',
+                    borderRadius: '10px',
+                    padding: '0.45rem',
+                    display: 'inline-flex',
+                  }}
+                >
+                  <BookMarked size={20} color="#075985" />
+                </div>
+                <div>
+                  <h2 style={{ fontSize: '1.25rem', margin: 0, color: '#181818' }}>
+                    Controle de E-books
+                  </h2>
+                  <div style={{ fontSize: '0.83rem', color: '#555555' }}>
+                    Aluno(a): <strong>{ebookManagerStudent.name}</strong> ({ebookManagerStudent.email})
+                  </div>
+                </div>
+              </div>
+
+              <p style={{ color: '#555555', fontSize: '0.84rem', margin: '0.5rem 0 0.9rem' }}>
+                Por padrão, todos os e-books ficam bloqueados. Libere materiais individuais após a
+                compra ou gerencie todos de uma vez.
+              </p>
+
+              {/* Barra de Resumo e Ações em Lote */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.6rem',
+                  backgroundColor: '#FDFBF7',
+                  border: '2px solid #181818',
+                  borderRadius: '10px',
+                  padding: '0.65rem 0.9rem',
+                  marginBottom: '0.85rem',
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#181818' }}>
+                  Liberados:{' '}
+                  <span style={{ color: '#E05A67' }}>
+                    {unlockedEbooksCount}/{AVAILABLE_EBOOKS.length}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={
+                      loadingStudentEbooks ||
+                      AVAILABLE_EBOOKS.length === 0 ||
+                      unlockedEbooksCount === AVAILABLE_EBOOKS.length
+                    }
+                    onClick={() =>
+                      setEbookConfirmAction({
+                        mode: 'grant-all',
+                        ebookIds: AVAILABLE_EBOOKS.map((e) => e.id),
+                      })
+                    }
+                    style={{
+                      backgroundColor: '#DCFCE7',
+                      color: '#166534',
+                      border: '2px solid #181818',
+                      borderRadius: '8px',
+                      padding: '0.4rem 0.75rem',
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      cursor:
+                        loadingStudentEbooks ||
+                        AVAILABLE_EBOOKS.length === 0 ||
+                        unlockedEbooksCount === AVAILABLE_EBOOKS.length
+                          ? 'not-allowed'
+                          : 'pointer',
+                      opacity:
+                        loadingStudentEbooks ||
+                        AVAILABLE_EBOOKS.length === 0 ||
+                        unlockedEbooksCount === AVAILABLE_EBOOKS.length
+                          ? 0.55
+                          : 1,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                    }}
+                  >
+                    <Unlock size={13} />
+                    <span>Liberar Todos</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={loadingStudentEbooks || unlockedEbooksCount === 0}
+                    onClick={() =>
+                      setEbookConfirmAction({
+                        mode: 'revoke-all',
+                        ebookIds: AVAILABLE_EBOOKS.map((e) => e.id),
+                      })
+                    }
+                    style={{
+                      backgroundColor: '#FEE2E2',
+                      color: '#DC2626',
+                      border: '2px solid #181818',
+                      borderRadius: '8px',
+                      padding: '0.4rem 0.75rem',
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      cursor:
+                        loadingStudentEbooks || unlockedEbooksCount === 0
+                          ? 'not-allowed'
+                          : 'pointer',
+                      opacity: loadingStudentEbooks || unlockedEbooksCount === 0 ? 0.55 : 1,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                    }}
+                  >
+                    <Lock size={13} />
+                    <span>Bloquear Todos</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Busca e Filtro Rápido (exibidos automaticamente quando houver mais de 3 e-books) */}
+              {AVAILABLE_EBOOKS.length > 3 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.55rem',
+                    marginBottom: '0.85rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      border: '1.5px solid #181818',
+                      borderRadius: '8px',
+                      padding: '0.38rem 0.65rem',
+                      backgroundColor: '#FDFBF7',
+                      flex: '1 1 200px',
+                    }}
+                  >
+                    <Search size={15} color="#555555" style={{ marginRight: '6px' }} />
+                    <input
+                      type="text"
+                      placeholder="Filtrar e-book por título ou tema..."
+                      value={ebookSearch}
+                      onChange={(e) => setEbookSearch(e.target.value)}
+                      style={{
+                        border: 'none',
+                        outline: 'none',
+                        backgroundColor: 'transparent',
+                        width: '100%',
+                        fontSize: '0.82rem',
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.35rem' }}>
+                    {(
+                      [
+                        { key: 'all', label: 'Todos' },
+                        { key: 'unlocked', label: 'Liberados' },
+                        { key: 'locked', label: 'Bloqueados' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = ebookAccessFilter === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setEbookAccessFilter(tab.key)}
+                          style={{
+                            padding: '0.35rem 0.65rem',
+                            borderRadius: '999px',
+                            border: '1.5px solid #181818',
+                            backgroundColor: active ? '#181818' : '#FFFFFF',
+                            color: active ? '#FFFFFF' : '#181818',
+                            fontSize: '0.75rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Área Central com Rolagem Interna em Lista Compacta */}
+            <div style={{ flex: 1, overflowY: 'auto', minHeight: '80px' }}>
+              {loadingStudentEbooks ? (
+                <div style={{ padding: '2rem', textAlign: 'center', fontWeight: 700, color: '#555' }}>
+                  Carregando permissões de e-books...
+                </div>
+              ) : filteredModalEbooks.length > 0 ? (
+                <div
+                  style={{
+                    border: '2px solid #181818',
+                    borderRadius: '12px',
+                    overflow: 'hidden',
+                    backgroundColor: '#FFFFFF',
+                  }}
+                >
+                  {filteredModalEbooks.map((ebook, index) => {
+                    const isUnlocked = studentUnlockedEbooks.includes(ebook.id);
+                    const isLast = index === filteredModalEbooks.length - 1;
+
+                    return (
+                      <div
+                        key={ebook.id}
+                        style={{
+                          padding: '0.75rem 0.95rem',
+                          backgroundColor: isUnlocked ? '#F0FDF4' : '#FFFFFF',
+                          borderBottom: isLast ? 'none' : '1px solid #E5E7EB',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.75rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: '190px' }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.45rem',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span style={{ fontWeight: 800, fontSize: '0.9rem', color: '#181818' }}>
+                              {ebook.title}
+                            </span>
+                            <span
+                              style={{
+                                backgroundColor: isUnlocked ? '#DCFCE7' : '#F3F4F6',
+                                color: isUnlocked ? '#166534' : '#4B5563',
+                                border: `1px solid ${isUnlocked ? '#166534' : '#9CA3AF'}`,
+                                borderRadius: '999px',
+                                padding: '0.05rem 0.5rem',
+                                fontSize: '0.68rem',
+                                fontWeight: 800,
+                              }}
+                            >
+                              {isUnlocked ? 'Liberado' : 'Bloqueado'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.77rem', color: '#6B7280', marginTop: '0.12rem' }}>
+                            Tema: {ebook.theme}
+                          </div>
+                        </div>
+
+                        {isUnlocked ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEbookConfirmAction({
+                                mode: 'revoke-one',
+                                ebookIds: [ebook.id],
+                                ebookTitle: ebook.title,
+                              })
+                            }
+                            style={{
+                              backgroundColor: '#FEE2E2',
+                              color: '#DC2626',
+                              border: '1.5px solid #181818',
+                              borderRadius: '7px',
+                              padding: '0.4rem 0.72rem',
+                              fontWeight: 800,
+                              fontSize: '0.76rem',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                            }}
+                          >
+                            <Lock size={13} />
+                            <span>Bloquear</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEbookConfirmAction({
+                                mode: 'grant-one',
+                                ebookIds: [ebook.id],
+                                ebookTitle: ebook.title,
+                              })
+                            }
+                            style={{
+                              backgroundColor: '#DCFCE7',
+                              color: '#166534',
+                              border: '1.5px solid #181818',
+                              borderRadius: '7px',
+                              padding: '0.4rem 0.72rem',
+                              fontWeight: 800,
+                              fontSize: '0.76rem',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                            }}
+                          >
+                            <Unlock size={13} />
+                            <span>Liberar</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: '1.5rem',
+                    textAlign: 'center',
+                    border: '2px dashed #181818',
+                    borderRadius: '10px',
+                    color: '#555555',
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  {AVAILABLE_EBOOKS.length === 0
+                    ? 'Nenhum e-book cadastrado no catálogo no momento.'
+                    : 'Nenhum e-book encontrado para o filtro aplicado.'}
+                </div>
+              )}
+            </div>
+
+            {/* Rodapé Fixo do Modal */}
+            <div style={{ flexShrink: 0, paddingTop: '1rem' }}>
+              <button
+                type="button"
+                onClick={() => setEbookManagerStudent(null)}
+                style={{
+                  width: '100%',
+                  padding: '0.68rem',
+                  borderRadius: '8px',
+                  border: '2px solid #181818',
+                  backgroundColor: '#181818',
+                  color: '#FFFFFF',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quadro de Confirmação: Liberar ou Bloquear E-book(s) */}
+      {ebookManagerStudent && ebookConfirmAction && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(24, 24, 24, 0.72)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: '1rem',
+            zIndex: 1100,
+          }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              backgroundColor: '#FFFFFF',
+              borderRadius: '14px',
+              border: '3px solid #181818',
+              padding: '1.75rem',
+              width: '100%',
+              maxWidth: '440px',
+              boxShadow: '7px 7px 0px #181818',
+            }}
+          >
+            {(() => {
+              const isGrant =
+                ebookConfirmAction.mode === 'grant-one' ||
+                ebookConfirmAction.mode === 'grant-all';
+
+              const titleMap: Record<EbookConfirmAction['mode'], string> = {
+                'grant-one': 'Liberar Acesso ao E-book?',
+                'revoke-one': 'Bloquear Acesso ao E-book?',
+                'grant-all': 'Liberar Todos os E-books?',
+                'revoke-all': 'Bloquear Todos os E-books?',
+              };
+
+              return (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.65rem',
+                      marginBottom: '0.85rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        backgroundColor: isGrant ? '#DCFCE7' : '#FEE2E2',
+                        border: '2px solid #181818',
+                        borderRadius: '10px',
+                        padding: '0.5rem',
+                        display: 'inline-flex',
+                      }}
+                    >
+                      {isGrant ? (
+                        <Unlock size={22} color="#166534" />
+                      ) : (
+                        <Lock size={22} color="#DC2626" />
+                      )}
+                    </div>
+                    <h3 style={{ fontSize: '1.22rem', margin: 0, color: '#181818' }}>
+                      {titleMap[ebookConfirmAction.mode]}
+                    </h3>
+                  </div>
+
+                  <p
+                    style={{
+                      color: '#444444',
+                      fontSize: '0.92rem',
+                      lineHeight: 1.55,
+                      marginBottom: '1.5rem',
+                    }}
+                  >
+                    {ebookConfirmAction.mode === 'grant-one' && (
+                      <>
+                        Você confirma a liberação do e-book{' '}
+                        <strong>“{ebookConfirmAction.ebookTitle}”</strong> para o(a) aluno(a){' '}
+                        <strong>{ebookManagerStudent.name}</strong>? O material ficará disponível
+                        imediatamente na biblioteca do aluno.
+                      </>
+                    )}
+                    {ebookConfirmAction.mode === 'revoke-one' && (
+                      <>
+                        Você confirma o bloqueio do e-book{' '}
+                        <strong>“{ebookConfirmAction.ebookTitle}”</strong> para o(a) aluno(a){' '}
+                        <strong>{ebookManagerStudent.name}</strong>? Ele(a) perderá o acesso de
+                        leitura até que seja liberado novamente.
+                      </>
+                    )}
+                    {ebookConfirmAction.mode === 'grant-all' && (
+                      <>
+                        Você confirma a liberação de{' '}
+                        <strong>todos os {AVAILABLE_EBOOKS.length} e-books</strong> do catálogo
+                        para o(a) aluno(a) <strong>{ebookManagerStudent.name}</strong>?
+                      </>
+                    )}
+                    {ebookConfirmAction.mode === 'revoke-all' && (
+                      <>
+                        Você confirma o bloqueio de <strong>todos os e-books</strong> para o(a)
+                        aluno(a) <strong>{ebookManagerStudent.name}</strong>? Todos os materiais
+                        voltarão ao estado bloqueado padrão.
+                      </>
+                    )}
+                  </p>
+
+                  <div style={{ display: 'flex', gap: '0.75rem' }}>
+                    <button
+                      type="button"
+                      disabled={savingEbookAccess}
+                      onClick={() => setEbookConfirmAction(null)}
+                      style={{
+                        flex: 1,
+                        padding: '0.7rem',
+                        borderRadius: '8px',
+                        border: '2px solid #181818',
+                        backgroundColor: '#FFFFFF',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingEbookAccess}
+                      onClick={handleExecuteEbookAction}
+                      style={{
+                        flex: 1,
+                        padding: '0.7rem',
+                        borderRadius: '8px',
+                        border: '2px solid #181818',
+                        backgroundColor: isGrant ? '#166534' : '#DC2626',
+                        color: '#FFFFFF',
+                        fontWeight: 800,
+                        cursor: savingEbookAccess ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {savingEbookAccess
+                        ? 'Salvando...'
+                        : isGrant
+                          ? 'Sim, Liberar'
+                          : 'Sim, Bloquear'}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       {/* Modal de Detalhamento da Assiduidade Automática */}
       {engagementModalTarget && (

@@ -7,6 +7,7 @@ import {
   AlertCircle,
   Clock,
   MessageSquare,
+  Lock,
 } from 'lucide-react';
 import {
   COURSE_CATALOG,
@@ -16,6 +17,7 @@ import {
 import { api } from '../api/client';
 
 const MIN_FEEDBACK_LENGTH = 20;
+const PROFESSOR_WHATSAPP_NUMBER = '5561998246030';
 
 export function LessonViewer() {
   const { lessonId } = useParams();
@@ -30,8 +32,9 @@ export function LessonViewer() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
+  const [isEbookBlocked, setIsEbookBlocked] = useState(false);
 
-  // Reinicia estados e valida acesso/progresso sempre que a aula (lessonId) mudar
+  // Reinicia estados e valida acesso/progresso sempre que a aula ou e-book (lessonId) mudar
   useEffect(() => {
     if (!material || !lessonId) {
       setIsCheckingAccess(false);
@@ -41,20 +44,38 @@ export function LessonViewer() {
     let isMounted = true;
     setIsCheckingAccess(true);
     setIsCompleted(false);
+    setIsEbookBlocked(false);
     setTimeLeft(60);
     setFeedback('');
     setErrorMessage('');
 
-    api
-      .get<string[]>('/Lesson/progress/me')
-      .then((res) => {
-        if (!isMounted) return;
-        const completedIds = res.data || [];
-        const { isLocked } = getLessonAccessInfo(material, completedIds);
+    const isEbook = material.category === 'E-books';
 
-        if (isLocked) {
-          navigate('/study-materials', { replace: true });
-          return;
+    Promise.all([
+      api.get<string[]>('/Lesson/progress/me').catch(() => ({ data: [] as string[] })),
+      isEbook
+        ? api.get<string[]>('/Ebook/access/me').catch(() => ({ data: [] as string[] }))
+        : Promise.resolve({ data: [] as string[] }),
+    ])
+      .then(([progressRes, ebooksRes]) => {
+        if (!isMounted) return;
+        const completedIds = progressRes.data || [];
+
+        if (isEbook) {
+          const allowedEbooks = Array.isArray(ebooksRes.data) ? ebooksRes.data : [];
+          const hasAccess =
+            allowedEbooks.includes('*') || allowedEbooks.includes(material.id);
+
+          if (!hasAccess) {
+            setIsEbookBlocked(true);
+            return;
+          }
+        } else {
+          const { isLocked } = getLessonAccessInfo(material, completedIds);
+          if (isLocked) {
+            navigate('/study-materials', { replace: true });
+            return;
+          }
         }
 
         if (completedIds.includes(material.id)) {
@@ -63,7 +84,7 @@ export function LessonViewer() {
         }
       })
       .catch((err) => {
-        console.error('Erro ao verificar progresso da aula:', err);
+        console.error('Erro ao verificar progresso/acesso:', err);
       })
       .finally(() => {
         if (isMounted) setIsCheckingAccess(false);
@@ -76,11 +97,11 @@ export function LessonViewer() {
 
   // Temporizador de 60 segundos
   useEffect(() => {
-    if (!isCheckingAccess && timeLeft > 0 && !isCompleted) {
+    if (!isCheckingAccess && !isEbookBlocked && timeLeft > 0 && !isCompleted) {
       const timerId = setTimeout(() => setTimeLeft((prev) => prev - 1), 1000);
       return () => clearTimeout(timerId);
     }
-  }, [timeLeft, isCompleted, isCheckingAccess]);
+  }, [timeLeft, isCompleted, isCheckingAccess, isEbookBlocked]);
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -125,8 +146,89 @@ export function LessonViewer() {
   if (!material) {
     return (
       <div style={{ textAlign: 'center', padding: '4rem' }}>
-        <h2>Aula não encontrada!</h2>
+        <h2>Conteúdo não encontrado!</h2>
         <button onClick={() => navigate('/study-materials')}>Voltar à Biblioteca</button>
+      </div>
+    );
+  }
+
+  if (!isCheckingAccess && isEbookBlocked) {
+    const whatsappUrl = `https://wa.me/${PROFESSOR_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+      `Olá, Prof. Henrique! Tenho interesse em adquirir o e-book "${material.title}" na plataforma T4 English.`
+    )}`;
+
+    return (
+      <div style={{ maxWidth: '540px', margin: '3rem auto', padding: '0 1rem' }}>
+        <div
+          style={{
+            backgroundColor: '#FFFFFF',
+            border: '3px solid #181818',
+            borderRadius: '18px',
+            padding: '2.25rem 1.75rem',
+            boxShadow: '7px 7px 0px #181818',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              width: '58px',
+              height: '58px',
+              borderRadius: '14px',
+              backgroundColor: '#FEE2E2',
+              border: '2.5px solid #181818',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 1rem',
+            }}
+          >
+            <Lock size={28} color="#E05A67" />
+          </div>
+
+          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.6rem', color: '#181818' }}>
+            E-book Bloqueado
+          </h2>
+          <p style={{ color: '#444444', lineHeight: 1.55, marginBottom: '1.5rem' }}>
+            O material <strong>{material.title}</strong> é exclusivo e precisa ser adquirido com o{' '}
+            <strong>Prof. Henrique Torquato</strong> para ser liberado na sua conta.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                backgroundColor: '#25D366',
+                color: '#181818',
+                border: '2.5px solid #181818',
+                borderRadius: '10px',
+                padding: '0.85rem 1.25rem',
+                fontWeight: 800,
+                textDecoration: 'none',
+                boxShadow: '4px 4px 0px #181818',
+              }}
+            >
+              Comprar Material pelo WhatsApp
+            </a>
+
+            <button
+              type="button"
+              onClick={() => navigate('/study-materials')}
+              style={{
+                backgroundColor: '#F4EFE6',
+                color: '#181818',
+                border: '2px solid #181818',
+                borderRadius: '10px',
+                padding: '0.75rem 1.25rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Voltar para a Biblioteca
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -187,7 +289,7 @@ export function LessonViewer() {
               textShadow: '2px 2px 0px #FFFFFF, -1px -1px 0px #FFFFFF',
             }}
           >
-            Conteúdo da Aula
+            {material.category === 'E-books' ? 'Leitura do E-book' : 'Conteúdo da Aula'}
           </h1>
         </div>
       </div>
@@ -294,7 +396,7 @@ export function LessonViewer() {
               }}
             >
               <MessageSquare size={18} color="#E05A67" />
-              <span>Feedback da Aula (obrigatório para concluir)</span>
+              <span>Feedback do Conteúdo (obrigatório para concluir)</span>
             </label>
 
             <span
@@ -317,7 +419,7 @@ export function LessonViewer() {
             rows={3}
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
-            placeholder="Conte o que você aprendeu nesta aula, se teve alguma dúvida ou o que achou do conteúdo..."
+            placeholder="Conte o que você aprendeu neste material, se teve alguma dúvida ou o que achou do conteúdo..."
             style={{
               width: '100%',
               boxSizing: 'border-box',
@@ -419,7 +521,7 @@ export function LessonViewer() {
                 ? `Disponível em ${formatTime(timeLeft)}`
                 : !hasValidFeedback
                 ? `Preencha o feedback (${trimmedFeedbackLength}/${MIN_FEEDBACK_LENGTH})`
-                : 'Marcar Aula como Concluída'}
+                : 'Marcar como Concluído'}
             </button>
           ) : (
             <>
@@ -438,7 +540,7 @@ export function LessonViewer() {
                 }}
               >
                 <CheckCircle size={20} />
-                <span>Aula Concluída!</span>
+                <span>Concluído!</span>
               </div>
 
               {nextLesson ? (

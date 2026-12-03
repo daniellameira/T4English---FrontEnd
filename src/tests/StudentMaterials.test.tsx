@@ -44,7 +44,15 @@ vi.mock('../data/courseCatalog', () => {
       title: 'CELPIP Canada - Writing',
       theme: 'Writing',
       category: 'E-books',
-      embedUrl: 'https://example.com/ebook',
+      embedUrl: 'https://example.com/ebook-writing',
+      isSequential: false,
+    },
+    {
+      id: 'CELPIP Canada - Speaking',
+      title: 'CELPIP Canada - Speaking',
+      theme: 'Speaking',
+      category: 'E-books',
+      embedUrl: 'https://example.com/ebook-speaking',
       isSequential: false,
     },
   ];
@@ -81,6 +89,24 @@ describe('Página StudentMaterials (Biblioteca, Sequência e E-books)', () => {
     vi.clearAllMocks();
   });
 
+  const setupApiResponses = ({
+    completedIds = [],
+    unlockedEbookIds = [],
+  }: {
+    completedIds?: string[];
+    unlockedEbookIds?: string[];
+  } = {}) => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url === '/Ebook/access/me') {
+        return { data: unlockedEbookIds };
+      }
+      if (url === '/Lesson/progress/me') {
+        return { data: completedIds };
+      }
+      return { data: [] };
+    });
+  };
+
   const renderStudentMaterials = () => {
     return render(
       <MemoryRouter>
@@ -89,23 +115,93 @@ describe('Página StudentMaterials (Biblioteca, Sequência e E-books)', () => {
     );
   };
 
-  it('deve liberar o Sumário e os E-books inicialmente, mantendo as aulas seguintes bloqueadas', async () => {
-    (api.get as any).mockResolvedValue({ data: [] });
+  it('deve liberar apenas o Sumário inicialmente, mantendo aulas seguintes e E-books bloqueados por padrão', async () => {
+    setupApiResponses({ completedIds: [], unlockedEbookIds: [] });
 
     renderStudentMaterials();
 
     await waitFor(() => {
       const studyButtons = screen.getAllByRole('button', { name: /Estudar Aula/i });
-      expect(studyButtons).toHaveLength(2);
+      expect(studyButtons).toHaveLength(1);
     });
 
-    const lockedButtons = screen.getAllByRole('button', { name: /Aula Bloqueada/i });
-    expect(lockedButtons).toHaveLength(2);
-    lockedButtons.forEach((btn) => expect(btn).toBeDisabled());
+    // 2 aulas sequenciais bloqueadas (disabled)
+    const lockedLessonButtons = screen.getAllByRole('button', { name: /Aula Bloqueada/i });
+    expect(lockedLessonButtons).toHaveLength(2);
+    lockedLessonButtons.forEach((btn) => expect(btn).toBeDisabled());
+
+    // 2 E-books bloqueados (clicáveis para abrir o modal de aquisição)
+    const lockedEbookButtons = screen.getAllByRole('button', {
+      name: /Adquirir com o Professor/i,
+    });
+    expect(lockedEbookButtons).toHaveLength(2);
+    lockedEbookButtons.forEach((btn) => expect(btn).not.toBeDisabled());
+  });
+
+  it('deve abrir o modal de compra via WhatsApp ao clicar em um E-book bloqueado', async () => {
+    setupApiResponses({ completedIds: [], unlockedEbookIds: [] });
+
+    renderStudentMaterials();
+
+    const purchaseButtons = await screen.findAllByRole('button', {
+      name: /Adquirir com o Professor/i,
+    });
+    fireEvent.click(purchaseButtons[0]);
+
+    expect(
+      await screen.findByText('Adquira este E-book com o Professor')
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('CELPIP Canada - Writing').length).toBeGreaterThanOrEqual(2);
+
+    const whatsappLink = screen.getByRole('link', { name: /Comprar E-book pelo WhatsApp/i });
+    expect(whatsappLink).toHaveAttribute(
+      'href',
+      expect.stringContaining('https://wa.me/5561998246030')
+    );
+
+    // Fecha o modal
+    fireEvent.click(screen.getByRole('button', { name: /Voltar para a Biblioteca/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Adquira este E-book com o Professor')
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it('deve liberar apenas o E-book autorizado pelo professor e suportar acesso total (*)', async () => {
+    setupApiResponses({
+      completedIds: [],
+      unlockedEbookIds: ['CELPIP Canada - Writing'],
+    });
+
+    const { unmount } = renderStudentMaterials();
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /Acessar E-book/i })).toHaveLength(1);
+    });
+    expect(screen.getAllByRole('button', { name: /Adquirir com o Professor/i })).toHaveLength(1);
+
+    unmount();
+
+    // Testa wildcard '*' liberando todos os E-books
+    setupApiResponses({
+      completedIds: [],
+      unlockedEbookIds: ['*'],
+    });
+
+    renderStudentMaterials();
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /Acessar E-book/i })).toHaveLength(2);
+    });
+    expect(screen.queryByRole('button', { name: /Adquirir com o Professor/i })).not.toBeInTheDocument();
   });
 
   it('deve desbloquear a Aula 01 e marcar o Sumário como Revisar Aula quando o Sumário estiver concluído', async () => {
-    (api.get as any).mockResolvedValue({ data: ['first-step-sumario'] });
+    setupApiResponses({
+      completedIds: ['first-step-sumario'],
+      unlockedEbookIds: ['CELPIP Canada - Writing'],
+    });
 
     renderStudentMaterials();
 
@@ -113,15 +209,17 @@ describe('Página StudentMaterials (Biblioteca, Sequência e E-books)', () => {
       expect(screen.getByRole('button', { name: /Revisar Aula/i })).toBeInTheDocument();
     });
 
-    const studyButtons = screen.getAllByRole('button', { name: /Estudar Aula/i });
-    expect(studyButtons).toHaveLength(2);
-
-    const lockedButtons = screen.getAllByRole('button', { name: /Aula Bloqueada/i });
-    expect(lockedButtons).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Estudar Aula/i })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Acessar E-book/i })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Aula Bloqueada/i })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Adquirir com o Professor/i })).toHaveLength(1);
   });
 
-  it('deve filtrar os conteúdos corretamente ao usar a barra de pesquisa', async () => {
-    (api.get as any).mockResolvedValue({ data: [] });
+  it('deve filtrar os conteúdos corretamente ao usar a barra de pesquisa e os filtros de módulo', async () => {
+    setupApiResponses({
+      completedIds: [],
+      unlockedEbookIds: ['CELPIP Canada - Writing'],
+    });
 
     renderStudentMaterials();
 
@@ -133,6 +231,14 @@ describe('Página StudentMaterials (Biblioteca, Sequência e E-books)', () => {
     fireEvent.change(searchInput, { target: { value: 'CELPIP' } });
 
     expect(screen.getByText('CELPIP Canada - Writing')).toBeInTheDocument();
+    expect(screen.getByText('CELPIP Canada - Speaking')).toBeInTheDocument();
     expect(screen.queryByText('Sumário — First Step')).not.toBeInTheDocument();
+
+    // Limpa busca e filtra pelo botão de categoria "E-books"
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'E-books' }));
+
+    expect(screen.getByText('CELPIP Canada - Writing')).toBeInTheDocument();
+    expect(screen.queryByText('First Step Lesson 01#')).not.toBeInTheDocument();
   });
 });

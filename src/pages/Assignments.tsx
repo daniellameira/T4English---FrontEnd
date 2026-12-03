@@ -10,14 +10,17 @@ import {
   X,
   Upload,
   FileText,
-  Award,
   Clock,
   AlertCircle,
   Send,
   Users,
+  User,
   BookOpen,
   ExternalLink,
   Search,
+  Download,
+  Eye,
+  Paperclip,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -27,8 +30,9 @@ import {
   prepareAssignmentAttachment,
 } from '../utils/assignmentAttachment';
 
-type SubmissionStatus = 'Pending' | 'Submitted' | 'Graded';
-type StudentTabFilter = 'all' | 'pending' | 'submitted' | 'graded';
+type SubmissionStatus = 'Pending' | 'Submitted' | 'Seen';
+type StudentTabFilter = 'all' | 'pending' | 'submitted' | 'seen';
+type TargetAudienceType = 'all' | 'subLevel' | 'student';
 
 interface AssignmentItem {
   id: string;
@@ -38,13 +42,24 @@ interface AssignmentItem {
   type?: string;
   catalogLessonId: string | null;
   lessonId: string | null;
+  // Anexo enviado pelo professor (DOCX/PDF para download do aluno)
+  professorAttachmentFileName: string | null;
+  professorAttachmentUrl: string | null;
+  // Destinatário (Todos, Turma/Nível ou Aluno específico)
+  targetType: TargetAudienceType;
+  targetStudentId: string | null;
+  targetStudentName: string | null;
+  targetSubLevelId: string | null;
+  targetSubLevelName: string | null;
+  // Dados da entrega do aluno logado
   submissionId: string | null;
   status: SubmissionStatus;
   answerText: string | null;
   attachmentFileName: string | null;
   submittedAt: string | null;
-  grade: number | null;
+  isSeen: boolean;
   professorFeedback: string | null;
+  // Contadores para o professor
   submissionsCount: number;
   pendingGradingCount: number;
 }
@@ -57,27 +72,50 @@ interface StudentSubmissionItem {
   answerText: string | null;
   attachmentFileName: string | null;
   submittedAt: string | null;
-  grade: number | null;
+  isSeen: boolean;
   professorFeedback: string | null;
+}
+
+interface StudentOption {
+  id: string;
+  name: string;
+  email: string;
+  isActive: boolean;
+  subLevelId?: string | null;
+}
+
+interface LevelOption {
+  id: string;
+  name: string;
+  subLevels?: LevelOption[];
 }
 
 interface ErrorPayload {
   message?: string;
 }
 
+const MAX_PROFESSOR_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_PROFESSOR_EXTENSIONS = ['.pdf', '.doc', '.docx'];
+
 function getField(obj: Record<string, unknown>, keyName: string): unknown {
   const match = Object.keys(obj).find((k) => k.toLowerCase() === keyName.toLowerCase());
   return match === undefined ? undefined : obj[match];
 }
 
-function normalizeStatus(rawStatus: unknown, isCompleted: unknown, grade: number | null): SubmissionStatus {
+function normalizeStatus(
+  rawStatus: unknown,
+  isCompleted: unknown,
+  isSeen: boolean
+): SubmissionStatus {
+  if (isSeen) return 'Seen';
   if (typeof rawStatus === 'string') {
     const normalized = rawStatus.trim().toLowerCase();
-    if (normalized === 'graded') return 'Graded';
+    if (normalized === 'graded' || normalized === 'seen' || normalized === 'reviewed') {
+      return 'Seen';
+    }
     if (normalized === 'submitted') return 'Submitted';
     if (normalized === 'pending') return 'Pending';
   }
-  if (grade !== null) return 'Graded';
   if (isCompleted === true) return 'Submitted';
   return 'Pending';
 }
@@ -90,7 +128,13 @@ function normalizeAssignment(value: unknown): AssignmentItem | null {
   const title = getField(item, 'title');
   if (typeof id !== 'string' || typeof title !== 'string') return null;
 
-  const description = getField(item, 'description');
+  // Garante leitura independente do nome do campo retornado pela API (description ou instructions)
+  const rawDescription =
+    getField(item, 'description') ??
+    getField(item, 'instructions') ??
+    getField(item, 'instruction') ??
+    getField(item, 'details');
+
   const dueDate = getField(item, 'dueDate');
   const rawType = getField(item, 'type');
   const catalogLessonId = getField(item, 'catalogLessonId');
@@ -99,29 +143,83 @@ function normalizeAssignment(value: unknown): AssignmentItem | null {
   const rawStatus = getField(item, 'status');
   const isCompleted = getField(item, 'isCompleted');
   const answerText = getField(item, 'answerText');
-  const attachmentFileName = getField(item, 'attachmentFileName');
   const submittedAt = getField(item, 'submittedAt');
   const rawGrade = getField(item, 'grade');
+  const rawIsSeen = getField(item, 'isSeen') ?? getField(item, 'seen');
   const professorFeedback = getField(item, 'professorFeedback');
   const submissionsCount = getField(item, 'submissionsCount');
   const pendingGradingCount = getField(item, 'pendingGradingCount');
 
-  const grade = typeof rawGrade === 'number' ? rawGrade : null;
+  // Anexo do professor (material de apoio DOCX/PDF)
+  const profFileName =
+    getField(item, 'professorAttachmentFileName') ??
+    getField(item, 'materialFileName') ??
+    getField(item, 'taskFileName') ??
+    getField(item, 'attachmentUrlFileName');
+  const profFileUrl =
+    getField(item, 'professorAttachmentUrl') ??
+    getField(item, 'materialUrl') ??
+    getField(item, 'fileUrl');
+
+  // Anexo enviado pelo aluno na entrega
+  const studentFileName =
+    getField(item, 'submissionAttachmentFileName') ??
+    getField(item, 'studentAttachmentFileName') ??
+    getField(item, 'attachmentFileName');
+
+  // Destinatários (Aluno específico ou Turma/SubLevel)
+  const rawStudentId = getField(item, 'studentId') ?? getField(item, 'targetStudentId');
+  const rawStudentName = getField(item, 'studentName') ?? getField(item, 'targetStudentName');
+  const rawSubLevelId = getField(item, 'subLevelId') ?? getField(item, 'targetSubLevelId');
+  const rawSubLevelName = getField(item, 'subLevelName') ?? getField(item, 'targetSubLevelName');
+
+  const targetStudentId =
+    typeof rawStudentId === 'string' && rawStudentId.trim() ? rawStudentId.trim() : null;
+  const targetSubLevelId =
+    typeof rawSubLevelId === 'string' && rawSubLevelId.trim() ? rawSubLevelId.trim() : null;
+
+  let targetType: TargetAudienceType = 'all';
+  if (targetStudentId) {
+    targetType = 'student';
+  } else if (targetSubLevelId) {
+    targetType = 'subLevel';
+  }
+
+  const normalizedStatusStr =
+    typeof rawStatus === 'string' ? rawStatus.trim().toLowerCase() : '';
+  const isSeen =
+    rawIsSeen === true ||
+    typeof rawGrade === 'number' ||
+    normalizedStatusStr === 'graded' ||
+    normalizedStatusStr === 'seen';
 
   return {
     id,
     title,
-    description: typeof description === 'string' ? description : '',
+    description: typeof rawDescription === 'string' ? rawDescription : '',
     dueDate: typeof dueDate === 'string' ? dueDate : null,
     type: typeof rawType === 'string' && rawType.trim() ? rawType.trim() : 'Homework',
-    catalogLessonId: typeof catalogLessonId === 'string' && catalogLessonId.trim() ? catalogLessonId : null,
+    catalogLessonId:
+      typeof catalogLessonId === 'string' && catalogLessonId.trim() ? catalogLessonId : null,
     lessonId: typeof lessonId === 'string' && lessonId.trim() ? lessonId : null,
+    professorAttachmentFileName:
+      typeof profFileName === 'string' && profFileName.trim() ? profFileName : null,
+    professorAttachmentUrl:
+      typeof profFileUrl === 'string' && profFileUrl.trim() ? profFileUrl : null,
+    targetType,
+    targetStudentId,
+    targetStudentName:
+      typeof rawStudentName === 'string' && rawStudentName.trim() ? rawStudentName : null,
+    targetSubLevelId,
+    targetSubLevelName:
+      typeof rawSubLevelName === 'string' && rawSubLevelName.trim() ? rawSubLevelName : null,
     submissionId: typeof submissionId === 'string' && submissionId.trim() ? submissionId : null,
-    status: normalizeStatus(rawStatus, isCompleted, grade),
+    status: normalizeStatus(rawStatus, isCompleted, isSeen),
     answerText: typeof answerText === 'string' ? answerText : null,
-    attachmentFileName: typeof attachmentFileName === 'string' ? attachmentFileName : null,
+    attachmentFileName:
+      typeof studentFileName === 'string' && studentFileName.trim() ? studentFileName : null,
     submittedAt: typeof submittedAt === 'string' ? submittedAt : null,
-    grade,
+    isSeen,
     professorFeedback: typeof professorFeedback === 'string' ? professorFeedback : null,
     submissionsCount: typeof submissionsCount === 'number' ? submissionsCount : 0,
     pendingGradingCount: typeof pendingGradingCount === 'number' ? pendingGradingCount : 0,
@@ -140,9 +238,12 @@ function normalizeSubmission(value: unknown, index: number): StudentSubmissionIt
   const attachmentFileName = getField(item, 'attachmentFileName');
   const submittedAt = getField(item, 'submittedAt');
   const rawGrade = getField(item, 'grade');
+  const rawIsSeen = getField(item, 'isSeen') ?? getField(item, 'seen');
   const professorFeedback = getField(item, 'professorFeedback');
 
   if (typeof studentId !== 'string') return null;
+
+  const isSeen = rawIsSeen === true || typeof rawGrade === 'number';
 
   return {
     id: typeof rawId === 'string' && rawId.trim() ? rawId : `sub-${studentId}-${index}`,
@@ -152,7 +253,7 @@ function normalizeSubmission(value: unknown, index: number): StudentSubmissionIt
     answerText: typeof answerText === 'string' ? answerText : null,
     attachmentFileName: typeof attachmentFileName === 'string' ? attachmentFileName : null,
     submittedAt: typeof submittedAt === 'string' ? submittedAt : null,
-    grade: typeof rawGrade === 'number' ? rawGrade : null,
+    isSeen,
     professorFeedback: typeof professorFeedback === 'string' ? professorFeedback : null,
   };
 }
@@ -176,6 +277,8 @@ export function Assignments() {
   const isProfessor = user?.role?.toUpperCase() === 'PROFESSOR';
 
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
+  const [studentsList, setStudentsList] = useState<StudentOption[]>([]);
+  const [subLevelsList, setSubLevelsList] = useState<LevelOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
@@ -193,6 +296,12 @@ export function Assignments() {
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [catalogLessonId, setCatalogLessonId] = useState('');
+  const [targetType, setTargetType] = useState<TargetAudienceType>('all');
+  const [targetStudentId, setTargetStudentId] = useState('');
+  const [targetSubLevelId, setTargetSubLevelId] = useState('');
+  const [professorMaterialFile, setProfessorMaterialFile] = useState<File | null>(null);
+  const [existingMaterialName, setExistingMaterialName] = useState<string | null>(null);
+  const [removeExistingMaterial, setRemoveExistingMaterial] = useState(false);
   const [formError, setFormError] = useState('');
   const [isSavingForm, setIsSavingForm] = useState(false);
 
@@ -204,15 +313,15 @@ export function Assignments() {
   const [submitError, setSubmitError] = useState('');
   const [isSubmittingWork, setIsSubmittingWork] = useState(false);
 
-  // Modal Ver Entregas e Corrigir (Professor)
+  // Modal Ver Entregas e Dar Visto (Professor)
   const [gradingAssignment, setGradingAssignment] = useState<AssignmentItem | null>(null);
   const [submissions, setSubmissions] = useState<StudentSubmissionItem[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
-  const [gradeDrafts, setGradeDrafts] = useState<Record<string, { grade: string; feedback: string }>>({});
-  const [savingGradeId, setSavingGradeId] = useState<string | null>(null);
+  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
+  const [savingSeenId, setSavingSeenId] = useState<string | null>(null);
   const [gradingMessage, setGradingMessage] = useState('');
 
-  // Estado de abertura de anexo protegido
+  // Estado de abertura/download de anexo
   const [openingFileId, setOpeningFileId] = useState<string | null>(null);
 
   const lessonsById = useMemo(
@@ -228,20 +337,74 @@ export function Assignments() {
     []
   );
 
+  const studentsById = useMemo(
+    () => new Map(studentsList.map((s) => [s.id, s])),
+    [studentsList]
+  );
+
+  const subLevelsById = useMemo(
+    () => new Map(subLevelsList.map((lvl) => [lvl.id, lvl])),
+    [subLevelsList]
+  );
+
   const loadAssignments = async () => {
     setLoadError('');
     try {
-      const res = await api.get<unknown>('/Assignment');
-      if (!Array.isArray(res.data)) {
+      const [assignmentsRes, studentsRes, levelsRes] = await Promise.all([
+        api.get<unknown>('/Assignment'),
+        isProfessor ? api.get<unknown>('/Student').catch(() => null) : Promise.resolve(null),
+        isProfessor ? api.get<LevelOption[]>('/Level').catch(() => null) : Promise.resolve(null),
+      ]);
+
+      if (!Array.isArray(assignmentsRes.data)) {
         throw new Error('Formato de resposta inválido');
       }
-      const normalized = res.data
+
+      const normalized = assignmentsRes.data
         .map(normalizeAssignment)
         .filter(
           (item): item is AssignmentItem =>
             item !== null && (item.type ?? 'Homework').toLowerCase() !== 'exam'
         );
       setAssignments(normalized);
+
+      if (studentsRes?.data && Array.isArray(studentsRes.data)) {
+        const parsedStudents: StudentOption[] = [];
+        for (const raw of studentsRes.data) {
+          if (typeof raw === 'object' && raw !== null) {
+            const obj = raw as Record<string, unknown>;
+            const id = getField(obj, 'id');
+            const name = getField(obj, 'name');
+            const email = getField(obj, 'email');
+            const isActive = getField(obj, 'isActive');
+            const subLevelId = getField(obj, 'subLevelId');
+            if (typeof id === 'string' && typeof name === 'string') {
+              parsedStudents.push({
+                id,
+                name,
+                email: typeof email === 'string' ? email : '',
+                isActive: typeof isActive === 'boolean' ? isActive : true,
+                subLevelId: typeof subLevelId === 'string' ? subLevelId : null,
+              });
+            }
+          }
+        }
+        setStudentsList(parsedStudents.filter((s) => s.isActive));
+      }
+
+      if (levelsRes?.data && Array.isArray(levelsRes.data)) {
+        const extracted: LevelOption[] = [];
+        levelsRes.data.forEach((lvl) => {
+          if (lvl.subLevels && Array.isArray(lvl.subLevels) && lvl.subLevels.length > 0) {
+            lvl.subLevels.forEach((sub) => {
+              extracted.push({ id: sub.id, name: `${lvl.name} - ${sub.name}` });
+            });
+          } else {
+            extracted.push({ id: lvl.id, name: lvl.name });
+          }
+        });
+        setSubLevelsList(extracted);
+      }
     } catch (err) {
       console.error('Erro ao carregar tarefas:', err);
       setLoadError('Não foi possível carregar as tarefas no momento.');
@@ -252,25 +415,43 @@ export function Assignments() {
 
   useEffect(() => {
     loadAssignments();
-  }, []);
+  }, [isProfessor]);
+
+  // Filtro defensivo para o aluno caso o backend ainda retorne tarefas segmentadas
+  const visibleAssignments = useMemo(() => {
+    if (isProfessor) return assignments;
+
+    const currentUserId = user?.id;
+    const currentUserSubLevelId = (user as { subLevelId?: string | null } | null)?.subLevelId;
+
+    return assignments.filter((item) => {
+      if (item.targetType === 'student' && item.targetStudentId && currentUserId) {
+        return item.targetStudentId === currentUserId;
+      }
+      if (item.targetType === 'subLevel' && item.targetSubLevelId && currentUserSubLevelId) {
+        return item.targetSubLevelId === currentUserSubLevelId;
+      }
+      return true;
+    });
+  }, [assignments, isProfessor, user]);
 
   const counts = useMemo(() => {
     return {
-      all: assignments.length,
-      pending: assignments.filter((a) => a.status === 'Pending').length,
-      submitted: assignments.filter((a) => a.status === 'Submitted').length,
-      graded: assignments.filter((a) => a.status === 'Graded').length,
+      all: visibleAssignments.length,
+      pending: visibleAssignments.filter((a) => a.status === 'Pending').length,
+      submitted: visibleAssignments.filter((a) => a.status === 'Submitted').length,
+      seen: visibleAssignments.filter((a) => a.status === 'Seen').length,
     };
-  }, [assignments]);
+  }, [visibleAssignments]);
 
   const filteredAssignments = useMemo(() => {
     const query = searchTerm.toLowerCase();
 
-    return assignments.filter((item) => {
+    return visibleAssignments.filter((item) => {
       if (!isProfessor) {
         if (activeTab === 'pending' && item.status !== 'Pending') return false;
         if (activeTab === 'submitted' && item.status !== 'Submitted') return false;
-        if (activeTab === 'graded' && item.status !== 'Graded') return false;
+        if (activeTab === 'seen' && item.status !== 'Seen') return false;
       }
 
       if (lessonFilter !== 'all' && item.catalogLessonId !== lessonFilter) {
@@ -287,8 +468,35 @@ export function Assignments() {
         lessonTitle.toLowerCase().includes(query)
       );
     });
-  }, [assignments, isProfessor, activeTab, lessonFilter, searchTerm, lessonsById]);
+  }, [visibleAssignments, isProfessor, activeTab, lessonFilter, searchTerm, lessonsById]);
 
+  // Download do arquivo DOCX/PDF anexado pelo professor na tarefa
+  const handleDownloadAssignmentMaterial = async (assignment: AssignmentItem) => {
+    const downloadKey = `material-${assignment.id}`;
+    setOpeningFileId(downloadKey);
+    try {
+      const response = await api.get<Blob>(`/Assignment/${assignment.id}/file`, {
+        responseType: 'blob',
+      });
+
+      const blobUrl = window.URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = assignment.professorAttachmentFileName || `${assignment.title}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err) {
+      console.error('Erro ao baixar material da tarefa:', err);
+      alert('Não foi possível baixar o arquivo da tarefa no momento.');
+    } finally {
+      setOpeningFileId(null);
+    }
+  };
+
+  // Abertura do anexo enviado pelo aluno na entrega
   const handleOpenProtectedAttachment = async (submissionId: string, fileName: string | null) => {
     setOpeningFileId(submissionId);
     try {
@@ -325,6 +533,12 @@ export function Assignments() {
     setDescription('');
     setDueDate('');
     setCatalogLessonId(sequentialLessons[0]?.id ?? '');
+    setTargetType('all');
+    setTargetStudentId('');
+    setTargetSubLevelId('');
+    setProfessorMaterialFile(null);
+    setExistingMaterialName(null);
+    setRemoveExistingMaterial(false);
     setFormError('');
     setIsFormModalOpen(true);
   };
@@ -338,8 +552,43 @@ export function Assignments() {
     setCatalogLessonId(
       assignment.catalogLessonId ?? (assignment.lessonId ? '' : (sequentialLessons[0]?.id ?? ''))
     );
+    setTargetType(assignment.targetType);
+    setTargetStudentId(assignment.targetStudentId ?? '');
+    setTargetSubLevelId(assignment.targetSubLevelId ?? '');
+    setProfessorMaterialFile(null);
+    setExistingMaterialName(assignment.professorAttachmentFileName);
+    setRemoveExistingMaterial(false);
     setFormError('');
     setIsFormModalOpen(true);
+  };
+
+  const handleProfessorFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setFormError('');
+
+    if (!file) {
+      setProfessorMaterialFile(null);
+      return;
+    }
+
+    const lowerName = file.name.toLowerCase();
+    const hasValidExt = ALLOWED_PROFESSOR_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    if (!hasValidExt) {
+      e.target.value = '';
+      setProfessorMaterialFile(null);
+      setFormError('Formato inválido. Selecione apenas arquivos DOCX, DOC ou PDF.');
+      return;
+    }
+
+    if (file.size > MAX_PROFESSOR_FILE_BYTES) {
+      e.target.value = '';
+      setProfessorMaterialFile(null);
+      setFormError('O arquivo excede o tamanho máximo permitido de 10 MB.');
+      return;
+    }
+
+    setProfessorMaterialFile(file);
+    setRemoveExistingMaterial(false);
   };
 
   const handleSaveAssignment = async (e: React.FormEvent) => {
@@ -353,22 +602,58 @@ export function Assignments() {
       return;
     }
 
+    if (targetType === 'student' && !targetStudentId) {
+      setFormError('Selecione o aluno específico para esta tarefa.');
+      return;
+    }
+
+    if (targetType === 'subLevel' && !targetSubLevelId) {
+      setFormError('Selecione a turma/nível para esta tarefa.');
+      return;
+    }
+
     setIsSavingForm(true);
 
     try {
-      const payload = {
-       title: title.trim(),
-        description: description.trim(),
-        dueDate: new Date(`${dueDate}T23:59:59`).toISOString(),
-        catalogLessonId: catalogLessonId || null,
-        lessonId: effectiveLessonId,
-      };
+      const cleanDescription = description.trim();
+      const isoDueDate = new Date(`${dueDate}T23:59:59`).toISOString();
+
+      const formData = new FormData();
+      formData.append('title', title.trim());
+      formData.append('description', cleanDescription);
+      formData.append('instructions', cleanDescription);
+      formData.append('dueDate', isoDueDate);
+      if (catalogLessonId) {
+        formData.append('catalogLessonId', catalogLessonId);
+      }
+      if (effectiveLessonId) {
+        formData.append('lessonId', effectiveLessonId);
+      }
+
+      formData.append('targetType', targetType);
+      if (targetType === 'student' && targetStudentId) {
+        formData.append('studentId', targetStudentId);
+      }
+      if (targetType === 'subLevel' && targetSubLevelId) {
+        formData.append('subLevelId', targetSubLevelId);
+      }
+
+      if (professorMaterialFile) {
+        formData.append('file', professorMaterialFile);
+      }
+      if (removeExistingMaterial) {
+        formData.append('removeAttachment', 'true');
+      }
 
       if (editingId) {
-        await api.put(`/Assignment/${editingId}`, payload);
+        await api.put(`/Assignment/${editingId}`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
         setBannerSuccess('Tarefa atualizada com sucesso!');
       } else {
-        await api.post('/Assignment', payload);
+        await api.post('/Assignment', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
         setBannerSuccess('Nova tarefa publicada com sucesso!');
       }
 
@@ -472,7 +757,7 @@ export function Assignments() {
     }
   };
 
-  // --- AÇÕES DO PROFESSOR: LISTAR ENTREGAS E CORRIGIR ---
+  // --- AÇÕES DO PROFESSOR: LISTAR ENTREGAS E DAR VISTO ---
   const handleOpenGradingModal = async (assignment: AssignmentItem) => {
     setGradingAssignment(assignment);
     setSubmissions([]);
@@ -489,14 +774,11 @@ export function Assignments() {
 
       setSubmissions(list);
 
-      const initialDrafts: Record<string, { grade: string; feedback: string }> = {};
+      const initialDrafts: Record<string, string> = {};
       for (const sub of list) {
-        initialDrafts[sub.id] = {
-          grade: sub.grade !== null ? String(sub.grade) : '',
-          feedback: sub.professorFeedback ?? '',
-        };
+        initialDrafts[sub.id] = sub.professorFeedback ?? '';
       }
-      setGradeDrafts(initialDrafts);
+      setFeedbackDrafts(initialDrafts);
     } catch (err) {
       console.error('Erro ao carregar entregas:', err);
       setGradingMessage('Não foi possível carregar as entregas dos alunos.');
@@ -505,23 +787,18 @@ export function Assignments() {
     }
   };
 
-  const handleSaveGrade = async (submissionId: string) => {
-    const draft = gradeDrafts[submissionId];
-    if (!draft) return;
+  const handleMarkAsSeen = async (submissionId: string) => {
+    const feedbackText = (feedbackDrafts[submissionId] ?? '').trim() || null;
 
-    const numericGrade = Number(draft.grade.replace(',', '.'));
-    if (Number.isNaN(numericGrade) || numericGrade < 0 || numericGrade > 10) {
-      setGradingMessage('Informe uma nota válida entre 0 e 10.');
-      return;
-    }
-
-    setSavingGradeId(submissionId);
+    setSavingSeenId(submissionId);
     setGradingMessage('');
 
     try {
       await api.post(`/Assignment/submissions/${submissionId}/grade`, {
-        grade: numericGrade,
-        professorFeedback: draft.feedback.trim() || null,
+        isSeen: true,
+        seen: true,
+        grade: 10,
+        professorFeedback: feedbackText,
       });
 
       setSubmissions((prev) =>
@@ -529,20 +806,36 @@ export function Assignments() {
           sub.id === submissionId
             ? {
                 ...sub,
-                grade: numericGrade,
-                professorFeedback: draft.feedback.trim() || null,
+                isSeen: true,
+                professorFeedback: feedbackText,
               }
             : sub
         )
       );
-      setGradingMessage('Avaliação salva com sucesso!');
+      setGradingMessage('Visto registrado com sucesso!');
       await loadAssignments();
     } catch (err) {
       const msg = isAxiosError<ErrorPayload>(err) ? err.response?.data?.message : undefined;
-      setGradingMessage(msg || 'Erro ao salvar a nota.');
+      setGradingMessage(msg || 'Erro ao registrar o visto na tarefa.');
     } finally {
-      setSavingGradeId(null);
+      setSavingSeenId(null);
     }
+  };
+
+  const getTargetAudienceLabel = (assignment: AssignmentItem): string => {
+    if (assignment.targetType === 'student') {
+      const studentName =
+        assignment.targetStudentName ??
+        (assignment.targetStudentId ? studentsById.get(assignment.targetStudentId)?.name : null);
+      return studentName ? `Aluno: ${studentName}` : 'Aluno específico';
+    }
+    if (assignment.targetType === 'subLevel') {
+      const levelName =
+        assignment.targetSubLevelName ??
+        (assignment.targetSubLevelId ? subLevelsById.get(assignment.targetSubLevelId)?.name : null);
+      return levelName ? `Turma: ${levelName}` : 'Turma específica';
+    }
+    return 'Todos os alunos';
   };
 
   if (loading) {
@@ -575,8 +868,8 @@ export function Assignments() {
           </h1>
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
             {isProfessor
-              ? 'Crie atividades vinculadas às aulas, visualize anexos e lance notas.'
-              : 'Acompanhe suas atividades, envie respostas ou anexos (PDF/Foto) e veja suas notas.'}
+              ? 'Crie atividades por turma ou aluno, anexe materiais (DOCX/PDF) e dê visto nas entregas.'
+              : 'Acompanhe as instruções do professor, baixe materiais de apoio e envie suas respostas.'}
           </p>
         </div>
 
@@ -661,7 +954,7 @@ export function Assignments() {
                 { key: 'all', label: `Todas (${counts.all})` },
                 { key: 'pending', label: `Pendentes (${counts.pending})` },
                 { key: 'submitted', label: `Entregues (${counts.submitted})` },
-                { key: 'graded', label: `Avaliadas (${counts.graded})` },
+                { key: 'seen', label: `Com Visto (${counts.seen})` },
               ] as const
             ).map((tab) => {
               const isSelected = activeTab === tab.key;
@@ -760,6 +1053,7 @@ export function Assignments() {
               ? lessonsById.get(assignment.catalogLessonId)
               : undefined;
             const overdue = !isProfessor && isOverdue(assignment);
+            const materialDownloadKey = `material-${assignment.id}`;
 
             return (
               <div
@@ -776,7 +1070,7 @@ export function Assignments() {
                   gap: '0.85rem',
                 }}
               >
-                {/* Topo: Aula vinculada + Status/Prazo */}
+                {/* Topo: Aula vinculada + Status/Destinatário */}
                 <div
                   style={{
                     display: 'flex',
@@ -821,11 +1115,38 @@ export function Assignments() {
                     </span>
                   )}
 
-                  {!isProfessor && (
+                  {isProfessor ? (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.3rem',
+                        backgroundColor:
+                          assignment.targetType === 'student'
+                            ? '#E0F2FE'
+                            : assignment.targetType === 'subLevel'
+                              ? '#FEF3C7'
+                              : '#F3F4F6',
+                        color: '#181818',
+                        border: '1.5px solid #181818',
+                        borderRadius: '999px',
+                        padding: '0.2rem 0.65rem',
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {assignment.targetType === 'student' ? (
+                        <User size={12} />
+                      ) : (
+                        <Users size={12} />
+                      )}
+                      <span>{getTargetAudienceLabel(assignment)}</span>
+                    </span>
+                  ) : (
                     <span
                       style={{
                         backgroundColor:
-                          assignment.status === 'Graded'
+                          assignment.status === 'Seen'
                             ? '#DCFCE7'
                             : assignment.status === 'Submitted'
                               ? '#DBEAFE'
@@ -833,7 +1154,7 @@ export function Assignments() {
                                 ? '#FEE2E2'
                                 : '#FEF3C7',
                         color:
-                          assignment.status === 'Graded'
+                          assignment.status === 'Seen'
                             ? '#166534'
                             : assignment.status === 'Submitted'
                               ? '#1E40AF'
@@ -845,28 +1166,108 @@ export function Assignments() {
                         padding: '0.2rem 0.65rem',
                         fontSize: '0.75rem',
                         fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.3rem',
                       }}
                     >
-                      {assignment.status === 'Graded'
-                        ? `Nota: ${assignment.grade}/10`
-                        : assignment.status === 'Submitted'
-                          ? 'Aguardando Correção'
-                          : overdue
-                            ? 'Prazo Encerrado'
-                            : 'Pendente'}
+                      {assignment.status === 'Seen' && <Eye size={13} />}
+                      <span>
+                        {assignment.status === 'Seen'
+                          ? 'Visto ✓'
+                          : assignment.status === 'Submitted'
+                            ? 'Aguardando Visto'
+                            : overdue
+                              ? 'Prazo Encerrado'
+                              : 'Pendente'}
+                      </span>
                     </span>
                   )}
                 </div>
 
-                {/* Título e Descrição */}
+                {/* Título e Instruções do Professor */}
                 <div style={{ flex: 1 }}>
-                  <h3 style={{ fontSize: '1.15rem', color: '#181818', margin: '0 0 0.35rem 0' }}>
+                  <h3 style={{ fontSize: '1.15rem', color: '#181818', margin: '0 0 0.5rem 0' }}>
                     {assignment.title}
                   </h3>
-                  <p style={{ color: '#444444', fontSize: '0.9rem', margin: 0, lineHeight: 1.45 }}>
-                    {assignment.description}
-                  </p>
+
+                  <div
+                    style={{
+                      backgroundColor: '#FDFBF7',
+                      border: '1.5px dashed #C7B9A5',
+                      borderRadius: '8px',
+                      padding: '0.65rem 0.8rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                        color: '#6B5E4C',
+                        marginBottom: '0.2rem',
+                      }}
+                    >
+                      Instruções do Professor
+                    </div>
+                    <p
+                      style={{
+                        color: '#2B2B2B',
+                        fontSize: '0.88rem',
+                        margin: 0,
+                        lineHeight: 1.45,
+                        whiteSpace: 'pre-line',
+                      }}
+                    >
+                      {assignment.description.trim()
+                        ? assignment.description
+                        : 'Nenhuma instrução adicional informada.'}
+                    </p>
+                  </div>
                 </div>
+
+                {/* Material de Apoio DOCX/PDF anexado pelo professor */}
+                {assignment.professorAttachmentFileName && (
+                  <button
+                    type="button"
+                    disabled={openingFileId === materialDownloadKey}
+                    onClick={() => handleDownloadAssignmentMaterial(assignment)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      width: '100%',
+                      backgroundColor: '#EFF6FF',
+                      color: '#1E3A8A',
+                      border: '1.5px solid #181818',
+                      borderRadius: '8px',
+                      padding: '0.5rem 0.75rem',
+                      fontSize: '0.82rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <FileText size={15} />
+                      <span>
+                        {openingFileId === materialDownloadKey
+                          ? 'Baixando arquivo...'
+                          : assignment.professorAttachmentFileName}
+                      </span>
+                    </span>
+                    <Download size={15} style={{ flexShrink: 0 }} />
+                  </button>
+                )}
 
                 {/* Data Limite */}
                 <div
@@ -898,7 +1299,7 @@ export function Assignments() {
                     }}
                   >
                     {assignment.answerText && (
-                      <p style={{ margin: 0, color: '#181818' }}>
+                      <p style={{ margin: 0, color: '#181818', whiteSpace: 'pre-line' }}>
                         <strong>Sua resposta:</strong> {assignment.answerText}
                       </p>
                     )}
@@ -937,7 +1338,7 @@ export function Assignments() {
                       </button>
                     )}
 
-                    {assignment.status === 'Graded' && assignment.professorFeedback && (
+                    {assignment.professorFeedback && (
                       <div
                         style={{
                           marginTop: '0.25rem',
@@ -946,7 +1347,7 @@ export function Assignments() {
                           color: '#166534',
                         }}
                       >
-                        <strong>Comentário do Professor:</strong> {assignment.professorFeedback}
+                        <strong>Observação do Professor:</strong> {assignment.professorFeedback}
                       </div>
                     )}
                   </div>
@@ -987,7 +1388,7 @@ export function Assignments() {
                       <span>
                         Entregas ({assignment.submissionsCount})
                         {assignment.pendingGradingCount > 0
-                          ? ` • ${assignment.pendingGradingCount} pendente(s)`
+                          ? ` • ${assignment.pendingGradingCount} sem visto`
                           : ''}
                       </span>
                     </button>
@@ -1054,7 +1455,7 @@ export function Assignments() {
                         <>
                           <CheckCircle size={16} />
                           <span>
-                            {assignment.status === 'Graded' ? 'Reenviar / Atualizar' : 'Editar Entrega'}
+                            {assignment.status === 'Seen' ? 'Reenviar / Atualizar' : 'Editar Entrega'}
                           </span>
                         </>
                       )}
@@ -1103,6 +1504,8 @@ export function Assignments() {
               position: 'relative',
               width: '100%',
               maxWidth: '560px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
               backgroundColor: '#FFFFFF',
               borderRadius: '14px',
               border: '3px solid #181818',
@@ -1126,10 +1529,72 @@ export function Assignments() {
               <X size={22} />
             </button>
 
-            <h2 style={{ marginTop: 0, marginBottom: '0.35rem' }}>{submittingAssignment.title}</h2>
-            <p style={{ color: '#555555', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
-              {submittingAssignment.description}
-            </p>
+            <h2 style={{ marginTop: 0, marginBottom: '0.6rem', paddingRight: '1.5rem' }}>
+              {submittingAssignment.title}
+            </h2>
+
+            {/* Instruções do professor em destaque dentro do modal */}
+            <div
+              style={{
+                backgroundColor: '#FDFBF7',
+                border: '1.5px dashed #181818',
+                borderRadius: '10px',
+                padding: '0.85rem 1rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  color: '#555555',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Instruções do Professor
+              </div>
+              <p
+                style={{
+                  color: '#181818',
+                  fontSize: '0.92rem',
+                  margin: 0,
+                  lineHeight: 1.5,
+                  whiteSpace: 'pre-line',
+                }}
+              >
+                {submittingAssignment.description.trim()
+                  ? submittingAssignment.description
+                  : 'Siga as orientações da aula e envie sua resposta abaixo.'}
+              </p>
+
+              {submittingAssignment.professorAttachmentFileName && (
+                <button
+                  type="button"
+                  disabled={openingFileId === `material-${submittingAssignment.id}`}
+                  onClick={() => handleDownloadAssignmentMaterial(submittingAssignment)}
+                  style={{
+                    marginTop: '0.7rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    backgroundColor: '#EFF6FF',
+                    color: '#1E3A8A',
+                    border: '1.5px solid #181818',
+                    borderRadius: '7px',
+                    padding: '0.42rem 0.75rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Download size={14} />
+                  <span>
+                    Baixar material: {submittingAssignment.professorAttachmentFileName}
+                  </span>
+                </button>
+              )}
+            </div>
 
             {submitError && (
               <div
@@ -1157,7 +1622,12 @@ export function Assignments() {
               <div style={{ marginBottom: '1rem' }}>
                 <label
                   htmlFor="student-answer-text"
-                  style={{ display: 'block', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.4rem' }}
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                    marginBottom: '0.4rem',
+                  }}
                 >
                   Sua resposta ou link de apoio
                 </label>
@@ -1183,7 +1653,12 @@ export function Assignments() {
               <div style={{ marginBottom: '1.25rem' }}>
                 <label
                   htmlFor="student-attachment-file"
-                  style={{ display: 'block', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.4rem' }}
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                    marginBottom: '0.4rem',
+                  }}
                 >
                   Anexar PDF ou Foto da atividade (opcional • máx. 5 MB)
                 </label>
@@ -1222,7 +1697,14 @@ export function Assignments() {
                 />
 
                 {attachmentInfo && (
-                  <p style={{ margin: '0.45rem 0 0 0', fontSize: '0.82rem', color: '#166534', fontWeight: 700 }}>
+                  <p
+                    style={{
+                      margin: '0.45rem 0 0 0',
+                      fontSize: '0.82rem',
+                      color: '#166534',
+                      fontWeight: 700,
+                    }}
+                  >
                     {attachmentInfo}
                   </p>
                 )}
@@ -1284,8 +1766,8 @@ export function Assignments() {
             style={{
               position: 'relative',
               width: '100%',
-              maxWidth: '560px',
-              maxHeight: '90vh',
+              maxWidth: '580px',
+              maxHeight: '92vh',
               overflowY: 'auto',
               backgroundColor: '#FFFFFF',
               borderRadius: '14px',
@@ -1323,6 +1805,7 @@ export function Assignments() {
                   color: '#DC2626',
                   border: '1.5px solid #DC2626',
                   fontWeight: 700,
+                  fontSize: '0.88rem',
                 }}
               >
                 {formError}
@@ -1331,7 +1814,14 @@ export function Assignments() {
 
             <form onSubmit={handleSaveAssignment}>
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    marginBottom: '0.35rem',
+                  }}
+                >
                   Título da Tarefa
                 </label>
                 <input
@@ -1350,8 +1840,114 @@ export function Assignments() {
                 />
               </div>
 
+              {/* Destinatário da Tarefa: Todos, Turma/Nível ou Aluno Específico */}
+              <div
+                style={{
+                  marginBottom: '1rem',
+                  padding: '0.85rem',
+                  borderRadius: '10px',
+                  border: '2px solid #181818',
+                  backgroundColor: '#FDFBF7',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'block',
+                    fontWeight: 800,
+                    fontSize: '0.86rem',
+                    marginBottom: '0.5rem',
+                  }}
+                >
+                  Quem deve receber esta tarefa?
+                </label>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.65rem' }}>
+                  {(
+                    [
+                      { key: 'all', label: 'Todos os Alunos' },
+                      { key: 'subLevel', label: 'Turma / Nível' },
+                      { key: 'student', label: 'Aluno Específico' },
+                    ] as const
+                  ).map((option) => {
+                    const active = targetType === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => setTargetType(option.key)}
+                        style={{
+                          padding: '0.4rem 0.75rem',
+                          borderRadius: '999px',
+                          border: '1.5px solid #181818',
+                          backgroundColor: active ? '#181818' : '#FFFFFF',
+                          color: active ? '#FFFFFF' : '#181818',
+                          fontWeight: 800,
+                          fontSize: '0.78rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {targetType === 'subLevel' && (
+                  <select
+                    required
+                    value={targetSubLevelId}
+                    onChange={(e) => setTargetSubLevelId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.6rem',
+                      borderRadius: '8px',
+                      border: '2px solid #181818',
+                      backgroundColor: '#FFFFFF',
+                      fontSize: '0.88rem',
+                    }}
+                  >
+                    <option value="">Selecione a turma / nível...</option>
+                    {subLevelsList.map((lvl) => (
+                      <option key={lvl.id} value={lvl.id}>
+                        {lvl.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {targetType === 'student' && (
+                  <select
+                    required
+                    value={targetStudentId}
+                    onChange={(e) => setTargetStudentId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.6rem',
+                      borderRadius: '8px',
+                      border: '2px solid #181818',
+                      backgroundColor: '#FFFFFF',
+                      fontSize: '0.88rem',
+                    }}
+                  >
+                    <option value="">Selecione o aluno...</option>
+                    {studentsList.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name} ({st.email})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    marginBottom: '0.35rem',
+                  }}
+                >
                   Instruções para o Aluno
                 </label>
                 <textarea
@@ -1367,12 +1963,90 @@ export function Assignments() {
                     borderRadius: '8px',
                     border: '2px solid #181818',
                     resize: 'vertical',
+                    fontFamily: 'inherit',
                   }}
                 />
               </div>
 
+              {/* Anexo DOCX / PDF para o aluno baixar */}
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
+                <label
+                  htmlFor="professor-material-file"
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    marginBottom: '0.35rem',
+                  }}
+                >
+                  Arquivo da Tarefa para Download (DOCX ou PDF — opcional)
+                </label>
+
+                <label
+                  htmlFor="professor-material-file"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.5rem',
+                    padding: '0.75rem',
+                    border: '2px dashed #181818',
+                    borderRadius: '8px',
+                    backgroundColor: '#FDFBF7',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '0.86rem',
+                  }}
+                >
+                  <Paperclip size={16} color="var(--brand-red)" />
+                  <span>
+                    {professorMaterialFile
+                      ? `${professorMaterialFile.name} (${formatFileSize(professorMaterialFile.size)})`
+                      : existingMaterialName && !removeExistingMaterial
+                        ? `Arquivo atual: ${existingMaterialName} (clique para substituir)`
+                        : 'Anexar arquivo DOCX ou PDF (máx. 10 MB)'}
+                  </span>
+                </label>
+                <input
+                  id="professor-material-file"
+                  type="file"
+                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  onChange={handleProfessorFileChange}
+                  style={{ display: 'none' }}
+                />
+
+                {(professorMaterialFile || (existingMaterialName && !removeExistingMaterial)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfessorMaterialFile(null);
+                      setRemoveExistingMaterial(true);
+                    }}
+                    style={{
+                      marginTop: '0.35rem',
+                      background: 'none',
+                      border: 'none',
+                      color: '#DC2626',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    Remover arquivo anexado
+                  </button>
+                )}
+              </div>
+
+              <div style={{ marginBottom: '1rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    marginBottom: '0.35rem',
+                  }}
+                >
                   Aula Vinculada (Catálogo First Step)
                 </label>
                 <select
@@ -1399,7 +2073,14 @@ export function Assignments() {
               </div>
 
               <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    marginBottom: '0.35rem',
+                  }}
+                >
                   Data Limite de Entrega
                 </label>
                 <input
@@ -1455,7 +2136,7 @@ export function Assignments() {
         </div>
       )}
 
-      {/* MODAL DO PROFESSOR: VISUALIZAR ENTREGAS E DAR NOTA */}
+      {/* MODAL DO PROFESSOR: VISUALIZAR ENTREGAS E DAR VISTO */}
       {gradingAssignment && (
         <div
           style={{
@@ -1503,7 +2184,7 @@ export function Assignments() {
               Entregas — {gradingAssignment.title}
             </h2>
             <p style={{ color: '#555555', fontSize: '0.88rem', marginBottom: '1rem' }}>
-              Abra os anexos enviados pelos alunos e atribua a nota (0 a 10).
+              Visualize as respostas e anexos enviados pelos alunos e marque como visto.
             </p>
 
             {gradingMessage && (
@@ -1540,7 +2221,7 @@ export function Assignments() {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {submissions.map((sub) => {
-                  const draft = gradeDrafts[sub.id] ?? { grade: '', feedback: '' };
+                  const feedbackValue = feedbackDrafts[sub.id] ?? '';
                   return (
                     <div
                       key={sub.id}
@@ -1568,13 +2249,15 @@ export function Assignments() {
                             {sub.studentName}
                           </strong>
                           {sub.studentEmail && (
-                            <span style={{ color: '#555555', fontSize: '0.82rem', marginLeft: '0.5rem' }}>
+                            <span
+                              style={{ color: '#555555', fontSize: '0.82rem', marginLeft: '0.5rem' }}
+                            >
                               ({sub.studentEmail})
                             </span>
                           )}
                         </div>
 
-                        {sub.grade !== null && (
+                        {sub.isSeen ? (
                           <span
                             style={{
                               display: 'inline-flex',
@@ -1584,13 +2267,30 @@ export function Assignments() {
                               color: '#166534',
                               border: '1.5px solid #166534',
                               borderRadius: '999px',
-                              padding: '0.15rem 0.65rem',
+                              padding: '0.18rem 0.65rem',
                               fontSize: '0.78rem',
                               fontWeight: 800,
                             }}
                           >
-                            <Award size={14} />
-                            Avaliada: {sub.grade}/10
+                            <Eye size={14} />
+                            Visto ✓
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              backgroundColor: '#FEF3C7',
+                              color: '#92400E',
+                              border: '1.5px solid #92400E',
+                              borderRadius: '999px',
+                              padding: '0.18rem 0.65rem',
+                              fontSize: '0.78rem',
+                              fontWeight: 800,
+                            }}
+                          >
+                            Aguardando Visto
                           </span>
                         )}
                       </div>
@@ -1603,6 +2303,7 @@ export function Assignments() {
                             borderRadius: '8px',
                             padding: '0.65rem 0.85rem',
                             fontSize: '0.9rem',
+                            whiteSpace: 'pre-line',
                           }}
                         >
                           {sub.answerText}
@@ -1642,11 +2343,11 @@ export function Assignments() {
                         </div>
                       )}
 
-                      {/* Formulário de Nota e Feedback */}
+                      {/* Formulário de Comentário Opcional + Botão Dar Visto */}
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: '110px 1fr auto',
+                          gridTemplateColumns: '1fr auto',
                           gap: '0.6rem',
                           alignItems: 'center',
                           paddingTop: '0.5rem',
@@ -1654,36 +2355,14 @@ export function Assignments() {
                         }}
                       >
                         <input
-                          type="number"
-                          step="0.5"
-                          min="0"
-                          max="10"
-                          aria-label={`Nota de ${sub.studentName}`}
-                          placeholder="Nota (0-10)"
-                          value={draft.grade}
-                          onChange={(e) =>
-                            setGradeDrafts((prev) => ({
-                              ...prev,
-                              [sub.id]: { ...draft, grade: e.target.value },
-                            }))
-                          }
-                          style={{
-                            padding: '0.5rem',
-                            borderRadius: '6px',
-                            border: '2px solid #181818',
-                            fontWeight: 700,
-                          }}
-                        />
-
-                        <input
                           type="text"
-                          aria-label={`Comentário para ${sub.studentName}`}
-                          placeholder="Comentário de correção (opcional)..."
-                          value={draft.feedback}
+                          aria-label={`Observação para ${sub.studentName}`}
+                          placeholder="Observação para o aluno (opcional)..."
+                          value={feedbackValue}
                           onChange={(e) =>
-                            setGradeDrafts((prev) => ({
+                            setFeedbackDrafts((prev) => ({
                               ...prev,
-                              [sub.id]: { ...draft, feedback: e.target.value },
+                              [sub.id]: e.target.value,
                             }))
                           }
                           style={{
@@ -1695,19 +2374,29 @@ export function Assignments() {
 
                         <button
                           type="button"
-                          disabled={savingGradeId === sub.id}
-                          onClick={() => handleSaveGrade(sub.id)}
+                          disabled={savingSeenId === sub.id}
+                          onClick={() => handleMarkAsSeen(sub.id)}
                           style={{
-                            backgroundColor: 'var(--brand-red)',
+                            backgroundColor: sub.isSeen ? '#166534' : 'var(--brand-red)',
                             color: '#FFFFFF',
                             border: '2px solid #181818',
                             borderRadius: '6px',
-                            padding: '0.5rem 0.9rem',
+                            padding: '0.5rem 0.95rem',
                             fontWeight: 800,
                             cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
                           }}
                         >
-                          {savingGradeId === sub.id ? 'Salvando...' : 'Salvar Nota'}
+                          <CheckCircle size={15} />
+                          <span>
+                            {savingSeenId === sub.id
+                              ? 'Salvando...'
+                              : sub.isSeen
+                                ? 'Atualizar Visto'
+                                : 'Dar Visto'}
+                          </span>
                         </button>
                       </div>
                     </div>
