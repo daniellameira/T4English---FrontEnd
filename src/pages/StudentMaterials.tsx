@@ -9,12 +9,24 @@ import {
   CheckCircle,
   Lock,
   ShoppingBag,
+  GraduationCap,
   X,
 } from 'lucide-react';
-import { COURSE_CATALOG, getLessonAccessInfo, type CourseLesson } from '../data/courseCatalog';
+import {
+  COURSE_CATALOG,
+  getLessonAccessInfo,
+  getModuleLevel,
+  isCategoryUnlocked,
+  type CourseLesson,
+} from '../data/courseCatalog';
 import { api } from '../api/client';
 
 const PROFESSOR_WHATSAPP_NUMBER = '5561998246030';
+
+interface ModuleAccessResponse {
+  maxUnlockedModuleLevel: number;
+  unlockedModules?: string[];
+}
 
 function buildPurchaseWhatsAppUrl(ebookTitle: string) {
   const message = `Olá, Prof. Henrique! Tenho interesse em adquirir o e-book "${ebookTitle}" na plataforma T4 English.`;
@@ -39,10 +51,18 @@ function WhatsAppIcon({ size = 18 }: { size?: number }) {
 export function StudentMaterials() {
   const navigate = useNavigate();
 
-  const [activeCategory, setActiveCategory] = useState('Todos');
+  const categories = useMemo(() => {
+    const uniqueCategories = new Set(COURSE_CATALOG.map((lesson) => lesson.category));
+    return Array.from(uniqueCategories);
+  }, []);
+
+  const [activeCategory, setActiveCategory] = useState<string>(
+    () => categories[0] ?? 'Módulo 1: First Step'
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [completedLessons, setCompletedLessons] = useState<string[]>([]);
   const [unlockedEbooks, setUnlockedEbooks] = useState<string[]>([]);
+  const [maxUnlockedModuleLevel, setMaxUnlockedModuleLevel] = useState<number>(1);
   const [isLoadingProgress, setIsLoadingProgress] = useState(true);
   const [selectedLockedEbook, setSelectedLockedEbook] = useState<CourseLesson | null>(null);
 
@@ -58,11 +78,30 @@ export function StudentMaterials() {
         console.error('Erro ao buscar permissões de e-books:', err);
         return { data: [] as string[] };
       }),
+      api.get<ModuleAccessResponse>('/Module/access/me').catch((err) => {
+        console.error('Erro ao buscar nível de módulo:', err);
+        return { data: { maxUnlockedModuleLevel: 1 } as ModuleAccessResponse };
+      }),
     ])
-      .then(([progressRes, ebooksRes]) => {
+      .then(([progressRes, ebooksRes, moduleRes]) => {
         if (!isMounted) return;
-        setCompletedLessons(Array.isArray(progressRes.data) ? progressRes.data : []);
+        const completed = Array.isArray(progressRes.data) ? progressRes.data : [];
+        const level =
+          typeof moduleRes.data?.maxUnlockedModuleLevel === 'number'
+            ? moduleRes.data.maxUnlockedModuleLevel
+            : 1;
+
+        setCompletedLessons(completed);
         setUnlockedEbooks(Array.isArray(ebooksRes.data) ? ebooksRes.data : []);
+        setMaxUnlockedModuleLevel(level);
+
+        // Abre automaticamente no módulo atual do aluno (maior módulo liberado)
+        const currentLevelCategory = categories.find(
+          (cat) => getModuleLevel(cat) === level
+        );
+        if (currentLevelCategory) {
+          setActiveCategory(currentLevelCategory);
+        }
       })
       .finally(() => {
         if (isMounted) setIsLoadingProgress(false);
@@ -71,16 +110,11 @@ export function StudentMaterials() {
     return () => {
       isMounted = false;
     };
-  }, []);
-
-  const categories = useMemo(() => {
-    const uniqueCategories = new Set(COURSE_CATALOG.map((lesson) => lesson.category));
-    return ['Todos', ...Array.from(uniqueCategories)];
-  }, []);
+  }, [categories]);
 
   const filteredLessons = useMemo(() => {
     return COURSE_CATALOG.filter((lesson) => {
-      const matchesCategory = activeCategory === 'Todos' || lesson.category === activeCategory;
+      const matchesCategory = lesson.category === activeCategory;
       const searchLower = searchTerm.toLowerCase();
       const matchesSearch =
         lesson.title.toLowerCase().includes(searchLower) ||
@@ -91,6 +125,8 @@ export function StudentMaterials() {
   }, [activeCategory, searchTerm]);
 
   const hasFullEbookAccess = unlockedEbooks.includes('*');
+  const isActiveModuleUnlocked =
+    isLoadingProgress || isCategoryUnlocked(activeCategory, maxUnlockedModuleLevel);
 
   return (
     <div style={{ maxWidth: '1000px', margin: '0 auto', paddingBottom: '3rem' }}>
@@ -137,7 +173,7 @@ export function StudentMaterials() {
           <Search size={20} color="#555" style={{ marginRight: '0.75rem' }} />
           <input
             type="text"
-            placeholder="Pesquisar por título ou tema da aula..."
+            placeholder={`Pesquisar em ${activeCategory}...`}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             style={{
@@ -163,18 +199,29 @@ export function StudentMaterials() {
               color: '#181818',
             }}
           >
-            <Filter size={16} /> Filtrar por Módulo:
+            <Filter size={16} /> Selecione o Módulo:
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
             {categories.map((category) => {
               const isActive = activeCategory === category;
+              const categoryUnlocked =
+                isLoadingProgress || isCategoryUnlocked(category, maxUnlockedModuleLevel);
+
               return (
                 <button
                   key={category}
                   onClick={() => setActiveCategory(category)}
                   style={{
-                    backgroundColor: isActive ? '#181818' : '#FFFFFF',
-                    color: isActive ? '#FFFFFF' : '#181818',
+                    backgroundColor: isActive
+                      ? '#181818'
+                      : categoryUnlocked
+                      ? '#FFFFFF'
+                      : '#F4EFE6',
+                    color: isActive
+                      ? '#FFFFFF'
+                      : categoryUnlocked
+                      ? '#181818'
+                      : '#555555',
                     border: '2px solid #181818',
                     borderRadius: '20px',
                     padding: '0.5rem 1rem',
@@ -184,15 +231,63 @@ export function StudentMaterials() {
                     boxShadow: isActive ? 'none' : '2px 2px 0px #181818',
                     transition: 'all 0.2s ease',
                     fontFamily: 'var(--font-subtitle)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    opacity: categoryUnlocked ? 1 : 0.85,
                   }}
                 >
-                  {category}
+                  {!categoryUnlocked && <Lock size={14} />}
+                  <span>{category}</span>
                 </button>
               );
             })}
           </div>
         </div>
       </div>
+
+      {/* Banner de Aviso quando o Módulo Selecionado está Bloqueado */}
+      {!isActiveModuleUnlocked && (
+        <div
+          className="doodle-card"
+          style={{
+            backgroundColor: '#FEF3C7',
+            border: '3px solid #181818',
+            padding: '1.25rem 1.5rem',
+            marginBottom: '1.75rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div
+            style={{
+              width: '46px',
+              height: '46px',
+              borderRadius: '12px',
+              backgroundColor: '#FFFFFF',
+              border: '2px solid #181818',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <GraduationCap size={24} color="#92400E" />
+          </div>
+          <div style={{ flex: 1, minWidth: '220px' }}>
+            <div style={{ fontWeight: 900, color: '#181818', fontSize: '1rem' }}>
+              Módulo Bloqueado para o seu Nível Atual
+            </div>
+            <p style={{ margin: '0.2rem 0 0', color: '#444444', fontSize: '0.9rem' }}>
+              Você pode visualizar a ementa das aulas abaixo, mas o acesso ao conteúdo deste
+              módulo será liberado após a conclusão e aprovação do seu semestre atual com o
+              professor.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Grelha de Aulas e E-books */}
       {filteredLessons.length > 0 ? (
@@ -212,13 +307,15 @@ export function StudentMaterials() {
               (isLoadingProgress ||
                 (!hasFullEbookAccess && !unlockedEbooks.includes(lesson.id)));
 
-            const sequentialInfo =
+            const accessInfo =
               !isEbook && !isLoadingProgress
-                ? getLessonAccessInfo(lesson, completedLessons)
-                : { isLocked: false, prerequisiteTitle: undefined };
+                ? getLessonAccessInfo(lesson, completedLessons, maxUnlockedModuleLevel)
+                : { isLocked: false, lockReason: undefined, prerequisiteTitle: undefined };
 
-            const isSequentialLocked = sequentialInfo.isLocked;
-            const isLocked = isEbookLocked || isSequentialLocked;
+            const isModuleLocked = accessInfo.isLocked && accessInfo.lockReason === 'module';
+            const isSequentialLocked =
+              accessInfo.isLocked && accessInfo.lockReason === 'sequence';
+            const isLocked = isEbookLocked || accessInfo.isLocked;
 
             const handleCardOrButtonClick = () => {
               if (isLoadingProgress) return;
@@ -226,7 +323,7 @@ export function StudentMaterials() {
                 setSelectedLockedEbook(lesson);
                 return;
               }
-              if (!isSequentialLocked) {
+              if (!accessInfo.isLocked) {
                 navigate(`/lesson/${encodeURIComponent(lesson.id)}`);
               }
             };
@@ -249,7 +346,7 @@ export function StudentMaterials() {
                   cursor: isEbookLocked ? 'pointer' : 'default',
                 }}
                 onMouseEnter={(e) => {
-                  if (!isSequentialLocked) {
+                  if (!accessInfo.isLocked) {
                     e.currentTarget.style.transform = 'translateY(-5px)';
                   }
                 }}
@@ -305,7 +402,9 @@ export function StudentMaterials() {
                     title={
                       isEbookLocked
                         ? 'Material exclusivo — clique para saber como adquirir'
-                        : `Conclua "${sequentialInfo.prerequisiteTitle}" para liberar`
+                        : isModuleLocked
+                        ? 'Módulo bloqueado até aprovação no semestre atual'
+                        : `Conclua "${accessInfo.prerequisiteTitle}" para liberar`
                     }
                   >
                     <Lock size={20} strokeWidth={2.5} />
@@ -366,7 +465,7 @@ export function StudentMaterials() {
                     style={{
                       backgroundColor: isEbookLocked
                         ? '#FEE2E2'
-                        : isSequentialLocked
+                        : accessInfo.isLocked
                         ? '#E5E7EB'
                         : isCompleted
                         ? '#DCFCE7'
@@ -404,8 +503,10 @@ export function StudentMaterials() {
                 </div>
 
                 <p style={{ color: '#555', fontSize: '0.9rem', marginBottom: '1.5rem', flex: 1 }}>
-                  {isSequentialLocked && sequentialInfo.prerequisiteTitle
-                    ? `Conclua "${sequentialInfo.prerequisiteTitle}" para desbloquear este conteúdo.`
+                  {isModuleLocked
+                    ? `${lesson.theme} — Liberado após aprovação semestral.`
+                    : isSequentialLocked && accessInfo.prerequisiteTitle
+                    ? `Conclua "${accessInfo.prerequisiteTitle}" para desbloquear este conteúdo.`
                     : isEbookLocked
                     ? `${lesson.theme} — Clique para adquirir este material com o professor.`
                     : lesson.theme}
@@ -413,7 +514,7 @@ export function StudentMaterials() {
 
                 <button
                   type="button"
-                  disabled={isSequentialLocked || isLoadingProgress}
+                  disabled={accessInfo.isLocked || isLoadingProgress}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleCardOrButtonClick();
@@ -421,14 +522,14 @@ export function StudentMaterials() {
                   style={{
                     backgroundColor: isEbookLocked
                       ? '#FEF3C7'
-                      : isSequentialLocked
+                      : accessInfo.isLocked
                       ? '#E5E7EB'
                       : isCompleted
                       ? '#FFFFFF'
                       : 'var(--brand-red)',
                     color: isEbookLocked
                       ? '#181818'
-                      : isSequentialLocked
+                      : accessInfo.isLocked
                       ? '#4B5563'
                       : isCompleted
                       ? '#181818'
@@ -442,14 +543,18 @@ export function StudentMaterials() {
                     justifyContent: 'center',
                     gap: '0.5rem',
                     width: '100%',
-                    boxShadow: isSequentialLocked ? 'none' : '2px 2px 0px #181818',
-                    cursor: isSequentialLocked || isLoadingProgress ? 'not-allowed' : 'pointer',
+                    boxShadow: accessInfo.isLocked ? 'none' : '2px 2px 0px #181818',
+                    cursor: accessInfo.isLocked || isLoadingProgress ? 'not-allowed' : 'pointer',
                     fontFamily: 'var(--font-subtitle)',
                   }}
                 >
                   {isEbookLocked ? (
                     <>
                       <Lock size={17} color="#E05A67" /> Adquirir com o Professor
+                    </>
+                  ) : isModuleLocked ? (
+                    <>
+                      <Lock size={17} /> Módulo Bloqueado
                     </>
                   ) : isSequentialLocked ? (
                     <>

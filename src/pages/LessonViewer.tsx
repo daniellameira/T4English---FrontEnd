@@ -13,11 +13,36 @@ import {
   COURSE_CATALOG,
   getLessonAccessInfo,
   getNextSequentialLesson,
+  checkReachedMilestone,
+  getModuleProgressStats,
+  type MilestonePercent,
 } from '../data/courseCatalog';
+import { MilestoneCelebrationModal } from '../components/MilestoneCelebrationModal';
 import { api } from '../api/client';
 
 const MIN_FEEDBACK_LENGTH = 20;
 const PROFESSOR_WHATSAPP_NUMBER = '5561998246030';
+
+interface ModuleAccessResponse {
+  maxUnlockedModuleLevel: number;
+}
+
+function isMeaningfulFeedback(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < MIN_FEEDBACK_LENGTH) return false;
+
+  // Bloqueia sequências repetitivas de um mesmo caractere (ex.: "00000000000000000000" ou "llllllllllll...")
+  if (/^(.)\1+$/u.test(trimmed.replace(/\s+/g, ''))) {
+    return false;
+  }
+
+  // Exige ao menos 3 palavras reais com letras (evita strings como "1321321321321321321321")
+  const wordsWithLetters = trimmed
+    .split(/\s+/)
+    .filter((word) => /\p{L}{2,}/u.test(word));
+
+  return wordsWithLetters.length >= 3;
+}
 
 export function LessonViewer() {
   const { lessonId } = useParams();
@@ -27,12 +52,14 @@ export function LessonViewer() {
   const nextLesson = material ? getNextSequentialLesson(material) : null;
 
   const [isCompleted, setIsCompleted] = useState(false);
+  const [completedIds, setCompletedIds] = useState<string[]>([]);
   const [timeLeft, setTimeLeft] = useState(60);
   const [feedback, setFeedback] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
   const [isEbookBlocked, setIsEbookBlocked] = useState(false);
+  const [celebrationMilestone, setCelebrationMilestone] = useState<MilestonePercent | null>(null);
 
   // Reinicia estados e valida acesso/progresso sempre que a aula ou e-book (lessonId) mudar
   useEffect(() => {
@@ -45,6 +72,7 @@ export function LessonViewer() {
     setIsCheckingAccess(true);
     setIsCompleted(false);
     setIsEbookBlocked(false);
+    setCelebrationMilestone(null);
     setTimeLeft(60);
     setFeedback('');
     setErrorMessage('');
@@ -55,14 +83,17 @@ export function LessonViewer() {
       api.get<string[]>('/Lesson/progress/me').catch(() => ({ data: [] as string[] })),
       isEbook
         ? api.get<string[]>('/Ebook/access/me').catch(() => ({ data: [] as string[] }))
-        : Promise.resolve({ data: [] as string[] }),
+        : api
+            .get<ModuleAccessResponse>('/Module/access/me')
+            .catch(() => ({ data: { maxUnlockedModuleLevel: 1 } as ModuleAccessResponse })),
     ])
-      .then(([progressRes, ebooksRes]) => {
+      .then(([progressRes, accessRes]) => {
         if (!isMounted) return;
-        const completedIds = progressRes.data || [];
+        const currentCompleted = Array.isArray(progressRes.data) ? progressRes.data : [];
+        setCompletedIds(currentCompleted);
 
         if (isEbook) {
-          const allowedEbooks = Array.isArray(ebooksRes.data) ? ebooksRes.data : [];
+          const allowedEbooks = Array.isArray(accessRes.data) ? accessRes.data : [];
           const hasAccess =
             allowedEbooks.includes('*') || allowedEbooks.includes(material.id);
 
@@ -71,14 +102,20 @@ export function LessonViewer() {
             return;
           }
         } else {
-          const { isLocked } = getLessonAccessInfo(material, completedIds);
+          const moduleData = accessRes.data as ModuleAccessResponse;
+          const maxLevel =
+            typeof moduleData?.maxUnlockedModuleLevel === 'number'
+              ? moduleData.maxUnlockedModuleLevel
+              : 1;
+
+          const { isLocked } = getLessonAccessInfo(material, currentCompleted, maxLevel);
           if (isLocked) {
             navigate('/study-materials', { replace: true });
             return;
           }
         }
 
-        if (completedIds.includes(material.id)) {
+        if (currentCompleted.includes(material.id)) {
           setIsCompleted(true);
           setTimeLeft(0);
         }
@@ -110,11 +147,12 @@ export function LessonViewer() {
   };
 
   const trimmedFeedbackLength = feedback.trim().length;
-  const hasValidFeedback = trimmedFeedbackLength >= MIN_FEEDBACK_LENGTH;
+  const hasMinLength = trimmedFeedbackLength >= MIN_FEEDBACK_LENGTH;
+  const hasValidFeedback = isMeaningfulFeedback(feedback);
   const canComplete = timeLeft === 0 && hasValidFeedback && !isCompleted && !isSubmitting;
 
   const handleMarkAsCompleted = async () => {
-    if (!lessonId || !canComplete) return;
+    if (!lessonId || !material || !canComplete) return;
 
     setErrorMessage('');
     setIsSubmitting(true);
@@ -123,7 +161,30 @@ export function LessonViewer() {
       await api.post(`/Lesson/catalog/${encodeURIComponent(lessonId)}/complete`, {
         feedback: feedback.trim(),
       });
+
+      const updatedCompleted = completedIds.includes(lessonId)
+        ? completedIds
+        : [...completedIds, lessonId];
+
       setIsCompleted(true);
+
+      // Verifica se atingiu marco de 25%, 50% ou 100% no módulo
+      if (material.isSequential) {
+        const reached = checkReachedMilestone(
+          material.category,
+          completedIds,
+          updatedCompleted
+        );
+        if (reached) {
+          const storageKey = `t4_milestone_${material.category}_${reached}`;
+          if (!localStorage.getItem(storageKey)) {
+            localStorage.setItem(storageKey, 'true');
+            setCelebrationMilestone(reached);
+          }
+        }
+      }
+
+      setCompletedIds(updatedCompleted);
     } catch (err: unknown) {
       console.error('Erro ao marcar como concluída:', err);
       const apiMessage =
@@ -232,6 +293,8 @@ export function LessonViewer() {
       </div>
     );
   }
+
+  const moduleStats = getModuleProgressStats(material.category, completedIds);
 
   return (
     <div
@@ -435,6 +498,20 @@ export function LessonViewer() {
             }}
           />
 
+          {hasMinLength && !hasValidFeedback && (
+            <p
+              style={{
+                marginTop: '0.5rem',
+                marginBottom: 0,
+                fontSize: '0.82rem',
+                fontWeight: 700,
+                color: '#92400E',
+              }}
+            >
+              Escreva uma frase real sobre a aula (mínimo de 3 palavras, sem repetir caracteres).
+            </p>
+          )}
+
           {errorMessage && (
             <div
               role="alert"
@@ -593,6 +670,17 @@ export function LessonViewer() {
           )}
         </div>
       </div>
+
+      {/* Modal de Parabenização (25%, 50% e 100% do Módulo) */}
+      {celebrationMilestone && (
+        <MilestoneCelebrationModal
+          milestone={celebrationMilestone}
+          moduleName={material.category}
+          completedCount={moduleStats.completed}
+          totalCount={moduleStats.total}
+          onClose={() => setCelebrationMilestone(null)}
+        />
+      )}
     </div>
   );
 }

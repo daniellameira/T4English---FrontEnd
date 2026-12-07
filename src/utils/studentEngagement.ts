@@ -40,7 +40,7 @@ export function calculateStudentEngagement(params: {
 
   const nowMs = now.getTime();
 
-  // 1. Pilar Tarefas (50%): considera tarefas já entregues ou com prazo vencido
+  // 1. Pilar Tarefas (60%): considera apenas entregas e tarefas com prazo vencido (notas removidas)
   const relevantTasks = assignments.filter((task) => {
     if (task.isSubmitted) return true;
     if (!task.dueDate) return false;
@@ -56,7 +56,7 @@ export function calculateStudentEngagement(params: {
       ? Math.round((submittedTasksCount / relevantTasks.length) * 100)
       : 100;
 
-  // 2. Pilar Constância nas Aulas (30%)
+  // 2. Pilar Constância nas Aulas (40%)
   const completedLessonsCount = lessons.length;
   let daysSinceLastLesson: number | null = null;
 
@@ -83,35 +83,12 @@ export function calculateStudentEngagement(params: {
     else lessonsComponentScore = 30;
   }
 
-  // 3. Pilar Aproveitamento / Notas (20%)
-  const gradedTasks = assignments.filter(
-    (t) => typeof t.grade === 'number' && !Number.isNaN(t.grade)
-  );
-
-  const averageGrade =
-    gradedTasks.length > 0
-      ? Number(
-          (
-            gradedTasks.reduce((sum, t) => sum + (t.grade ?? 0), 0) /
-            gradedTasks.length
-          ).toFixed(1)
-        )
-      : null;
-
-  const gradesComponentScore =
-    averageGrade !== null ? Math.min(100, Math.max(0, Math.round(averageGrade * 10))) : 100;
-
-  // Cálculo ponderado final
+  // Cálculo ponderado final: 60% Tarefas + 40% Constância nas Aulas (sem notas de tarefas)
   const weightedScore = Math.round(
-    tasksComponentScore * 0.5 +
-      lessonsComponentScore * 0.3 +
-      gradesComponentScore * 0.2
+    tasksComponentScore * 0.6 + lessonsComponentScore * 0.4
   );
 
-  const isBrandNew =
-    completedLessonsCount === 0 &&
-    relevantTasks.length === 0 &&
-    gradedTasks.length === 0;
+  const isBrandNew = completedLessonsCount === 0 && relevantTasks.length === 0;
 
   let statusLabel: EngagementBreakdown['statusLabel'] = 'Excelente';
   if (isBrandNew) {
@@ -131,9 +108,9 @@ export function calculateStudentEngagement(params: {
     submittedTasksCount,
     relevantTasksCount: relevantTasks.length,
     overduePendingTasksCount,
-    averageGrade,
+    averageGrade: null,
     tasksComponentScore,
     lessonsComponentScore,
-    gradesComponentScore,
+    gradesComponentScore: 100,
   };
 }

@@ -8,6 +8,8 @@ import {
   COURSE_CATALOG,
   getCourseProgressSummary,
   getLessonAccessInfo,
+  getModuleLevel,
+  isCategoryUnlocked,
 } from '../data/courseCatalog';
 import {
   calculateStudentEngagement,
@@ -24,6 +26,10 @@ import {
   Lock,
   ArrowRight,
 } from 'lucide-react';
+
+interface ModuleAccessResponse {
+  maxUnlockedModuleLevel: number;
+}
 
 function getApiField(value: Record<string, unknown>, fieldName: string): unknown {
   const field = Object.keys(value).find((key) => key.toLowerCase() === fieldName.toLowerCase());
@@ -120,12 +126,6 @@ function normalizeStudentAssignment(value: unknown): StudentAssignmentActivity |
     getApiField(record, 'mySubmission') ?? getApiField(record, 'submission');
 
   let isSubmitted = typeof rawIsSubmitted === 'boolean' ? rawIsSubmitted : false;
-  let grade: number | null = null;
-
-  const topGrade = getApiField(record, 'grade');
-  if (typeof topGrade === 'number' && !Number.isNaN(topGrade)) {
-    grade = topGrade;
-  }
 
   if (typeof status === 'string') {
     const normalizedStatus = status.toLowerCase();
@@ -142,17 +142,14 @@ function normalizeStudentAssignment(value: unknown): StudentAssignmentActivity |
 
   if (typeof nestedSubmission === 'object' && nestedSubmission !== null) {
     isSubmitted = true;
-    const subGrade = getApiField(nestedSubmission as Record<string, unknown>, 'grade');
-    if (typeof subGrade === 'number' && !Number.isNaN(subGrade)) {
-      grade = subGrade;
-    }
   }
 
+  // Notas de tarefas foram removidas do boletim; assiduidade considera apenas entregas e aulas
   return {
     assignmentId: id,
     dueDate: typeof dueDate === 'string' ? dueDate : null,
     isSubmitted,
-    grade,
+    grade: null,
   };
 }
 
@@ -164,6 +161,7 @@ export function StudentDashboard() {
   } | null>(null);
   const [completedCatalogIds, setCompletedCatalogIds] = useState<string[]>([]);
   const [catalogProgressLoaded, setCatalogProgressLoaded] = useState(false);
+  const [maxUnlockedModuleLevel, setMaxUnlockedModuleLevel] = useState<number>(1);
   const [studentAssignments, setStudentAssignments] = useState<StudentAssignmentActivity[]>([]);
   const [assignmentsLoaded, setAssignmentsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -192,17 +190,25 @@ export function StudentDashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get<string[]>('/Lesson/progress/me')
-      .then((response) => {
-        if (!cancelled && Array.isArray(response.data)) {
-          setCompletedCatalogIds(response.data);
-          setCatalogProgressLoaded(true);
-        }
-      })
-      .catch((err: unknown) => {
+    Promise.all([
+      api.get<string[]>('/Lesson/progress/me').catch((err: unknown) => {
         console.error('Erro ao carregar progresso do catálogo:', err);
-      });
+        return { data: null };
+      }),
+      api.get<ModuleAccessResponse>('/Module/access/me').catch((err: unknown) => {
+        console.error('Erro ao carregar nível de módulo:', err);
+        return { data: { maxUnlockedModuleLevel: 1 } };
+      }),
+    ]).then(([progressRes, moduleRes]) => {
+      if (cancelled) return;
+      if (Array.isArray(progressRes.data)) {
+        setCompletedCatalogIds(progressRes.data);
+        setCatalogProgressLoaded(true);
+      }
+      if (typeof moduleRes.data?.maxUnlockedModuleLevel === 'number') {
+        setMaxUnlockedModuleLevel(moduleRes.data.maxUnlockedModuleLevel);
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -279,8 +285,8 @@ export function StudentDashboard() {
   }, [data.subLevelId, data.lessons]);
 
   const catalogProgress = useMemo(
-    () => getCourseProgressSummary(completedCatalogIds),
-    [completedCatalogIds]
+    () => getCourseProgressSummary(completedCatalogIds, maxUnlockedModuleLevel),
+    [completedCatalogIds, maxUnlockedModuleLevel]
   );
 
   const fallbackProgressPercentage =
@@ -321,7 +327,7 @@ export function StudentDashboard() {
         ? 'Nenhuma tarefa atribuída até o momento.'
         : `${effectiveCompletedAssignments} de ${effectiveTotalAssignments} tarefas entregues.`;
 
-  // Assiduidade automática cruzando aulas concluídas, tarefas e notas
+  // Assiduidade automática cruzando aulas concluídas e entregas de tarefas (sem notas de tarefas)
   const engagementBreakdown = useMemo(() => {
     const lessonActivities: StudentLessonActivity[] = completedCatalogIds.map((id) => ({
       catalogLessonId: id,
@@ -345,12 +351,18 @@ export function StudentDashboard() {
     [completedCatalogIds]
   );
 
-  const sequentialCatalogLessons = useMemo(
+  // Filtra apenas os módulos liberados para o aluno e ordena por nível + ordem dentro do módulo
+  const unlockedCatalogLessons = useMemo(
     () =>
-      COURSE_CATALOG.filter((item) => item.isSequential).sort(
-        (a, b) => (a.order ?? 0) - (b.order ?? 0)
-      ),
-    []
+      COURSE_CATALOG.filter(
+        (item) =>
+          item.isSequential && isCategoryUnlocked(item.category, maxUnlockedModuleLevel)
+      ).sort((a, b) => {
+        const levelDiff = (getModuleLevel(a.category) ?? 0) - (getModuleLevel(b.category) ?? 0);
+        if (levelDiff !== 0) return levelDiff;
+        return (a.order ?? 0) - (b.order ?? 0);
+      }),
+    [maxUnlockedModuleLevel]
   );
 
   const apiLessons =
@@ -361,23 +373,7 @@ export function StudentDashboard() {
         : [];
 
   const allLessons = useMemo(() => {
-    if (apiLessons.length > 0 && usingMock && catalogProgressLoaded) {
-      return sequentialCatalogLessons.map((lesson, idx) => {
-        const access = getLessonAccessInfo(lesson, completedCatalogIds);
-        return {
-          id: lesson.id,
-          stepNumber: idx + 1,
-          title: lesson.title,
-          description: lesson.theme,
-          isCompleted: completedCatalogSet.has(lesson.id),
-          isLocked: access.isLocked,
-          prerequisiteTitle: access.prerequisiteTitle,
-          canvaEmbedUrl: lesson.embedUrl,
-        };
-      });
-    }
-
-    if (apiLessons.length > 0) {
+    if (apiLessons.length > 0 && !usingMock) {
       return apiLessons.map((lesson, idx) => ({
         ...lesson,
         stepNumber: idx + 1,
@@ -387,9 +383,9 @@ export function StudentDashboard() {
       }));
     }
 
-    return sequentialCatalogLessons.map((lesson, idx) => {
+    return unlockedCatalogLessons.map((lesson, idx) => {
       const access = catalogProgressLoaded
-        ? getLessonAccessInfo(lesson, completedCatalogIds)
+        ? getLessonAccessInfo(lesson, completedCatalogIds, maxUnlockedModuleLevel)
         : { isLocked: false, prerequisiteTitle: undefined };
 
       return {
@@ -406,9 +402,10 @@ export function StudentDashboard() {
   }, [
     apiLessons,
     usingMock,
+    unlockedCatalogLessons,
     catalogProgressLoaded,
-    sequentialCatalogLessons,
     completedCatalogIds,
+    maxUnlockedModuleLevel,
     completedCatalogSet,
   ]);
 
@@ -499,12 +496,12 @@ export function StudentDashboard() {
             <h2 style={{ fontSize: '1.15rem', marginBottom: '0.3rem' }}>
               {catalogProgress.nextLesson
                 ? catalogProgress.nextLesson.title
-                : 'Módulo First Step Finalizado!'}
+                : 'Módulos Liberados Finalizados!'}
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', margin: 0 }}>
               {catalogProgress.nextLesson
                 ? catalogProgress.nextLesson.theme
-                : 'Você concluiu todas as 47 lições sequenciais.'}
+                : `Você concluiu todas as ${catalogProgress.totalLessons} lições liberadas.`}
             </p>
           </div>
 

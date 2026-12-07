@@ -23,7 +23,8 @@ import {
   Filter,
   BarChart3,
   FileCheck2,
-  Award,
+  ChevronDown,
+  ChevronUp,
   X,
 } from 'lucide-react';
 
@@ -51,6 +52,8 @@ interface AssignmentSubmissionRecord {
 }
 
 type SituationFilter = 'all' | 'in_good_standing' | 'new_student' | 'needs_attention';
+
+const INITIAL_VISIBLE_FEEDBACKS = 4;
 
 function getApiField(value: Record<string, unknown>, fieldName: string): unknown {
   const field = Object.keys(value).find((key) => key.toLowerCase() === fieldName.toLowerCase());
@@ -142,6 +145,7 @@ export function ProfessorDashboard() {
   const [situationFilter, setSituationFilter] = useState<SituationFilter>('all');
   const [feedbackSearch, setFeedbackSearch] = useState('');
   const [selectedStudentFilter, setSelectedStudentFilter] = useState('all');
+  const [showAllFeedbacks, setShowAllFeedbacks] = useState(false);
 
   const [engagementModalTarget, setEngagementModalTarget] = useState<{
     studentName: string;
@@ -261,13 +265,12 @@ export function ProfessorDashboard() {
               const subObj = rawSub as Record<string, unknown>;
               const studentId = getApiField(subObj, 'studentId');
               const submittedAt = getApiField(subObj, 'submittedAt');
-              const rawGrade = getApiField(subObj, 'grade');
               if (typeof studentId === 'string') {
                 allSubs.push({
                   assignmentId: entry.assignmentId,
                   studentId,
                   submittedAt: typeof submittedAt === 'string' ? submittedAt : null,
-                  grade: typeof rawGrade === 'number' ? rawGrade : null,
+                  grade: null,
                 });
               }
             }
@@ -290,6 +293,11 @@ export function ProfessorDashboard() {
       cancelled = true;
     };
   }, []);
+
+  // Reseta a expansão dos feedbacks quando o filtro de aluno ou texto mudar
+  useEffect(() => {
+    setShowAllFeedbacks(false);
+  }, [selectedStudentFilter, feedbackSearch]);
 
   const lessonsById = useMemo(
     () => new Map(COURSE_CATALOG.map((lesson) => [lesson.id, lesson])),
@@ -314,9 +322,14 @@ export function ProfessorDashboard() {
 
   const students = Array.isArray(data.students) ? data.students : [];
 
-  // Calcula a assiduidade automática de cada aluno
+  // Total de lições do módulo base (First Step = 47) para cálculo consistente no modal individual
+  const firstStepTotalLessons = useMemo(
+    () => getCourseProgressSummary([], 1).totalLessons || 47,
+    []
+  );
+
+  // Calcula a assiduidade automática de cada aluno (60% Tarefas + 40% Constância, sem notas)
   const engagementByStudentId = useMemo(() => {
-    const totalCatalogLessons = COURSE_CATALOG.filter((l) => l.isSequential).length || 47;
     const map = new Map<string, EngagementBreakdown>();
 
     for (const student of students) {
@@ -329,7 +342,7 @@ export function ProfessorDashboard() {
           assignmentId: assignment.id,
           dueDate: assignment.dueDate,
           isSubmitted: Boolean(sub),
-          grade: sub?.grade ?? null,
+          grade: null,
         };
       });
 
@@ -338,23 +351,32 @@ export function ProfessorDashboard() {
         calculateStudentEngagement({
           lessons: studentLessons,
           assignments: studentAssignments,
-          totalCatalogLessons,
+          totalCatalogLessons: firstStepTotalLessons,
         })
       );
     }
 
     return map;
-  }, [students, lessonsByStudent, assignmentsList, submissionsRecords]);
+  }, [students, lessonsByStudent, assignmentsList, submissionsRecords, firstStepTotalLessons]);
 
-  // Enriquecimento de cada aluno combinando dados reais ou fallback do mock
+  // Enriquecimento de cada aluno combinando dados reais, progresso de lições e assiduidade
   const enrichedStudents = useMemo(() => {
     return students.map((student) => {
       const breakdown =
         engagementByStudentId.get(student.id) ??
-        calculateStudentEngagement({ lessons: [], assignments: [] });
+        calculateStudentEngagement({
+          lessons: [],
+          assignments: [],
+          totalCatalogLessons: firstStepTotalLessons,
+        });
 
       const effectiveScore = usingMock ? student.attendancePercentage : breakdown.score;
       const isBelow75 = effectiveScore < 75;
+
+      const studentCompletedIds = (lessonsByStudent.get(student.id) ?? []).map(
+        (l) => l.catalogLessonId
+      );
+      const lessonProgress = getCourseProgressSummary(studentCompletedIds, 1);
 
       let situationText = 'Em dia';
       let situationTone: 'green' | 'blue' | 'yellow' | 'red' = 'green';
@@ -380,11 +402,12 @@ export function ProfessorDashboard() {
         breakdown,
         effectiveScore,
         isBelow75,
+        lessonProgress,
         situationText,
         situationTone,
       };
     });
-  }, [students, engagementByStudentId, usingMock]);
+  }, [students, engagementByStudentId, firstStepTotalLessons, usingMock, lessonsByStudent]);
 
   const filteredStudents = useMemo(() => {
     const query = search.toLowerCase();
@@ -420,27 +443,22 @@ export function ProfessorDashboard() {
     return enrichedStudents.filter((s) => s.isBelow75).length;
   }, [usingMock, data.studentsAtRiskCount, enrichedStudents]);
 
-  // Progresso médio da turma nas 47 lições sequenciais
+  // Progresso médio da turma no módulo First Step
   const computedClassLessonsPercentage = useMemo(() => {
     if (data.completedLessonsPercentage !== undefined) {
       return data.completedLessonsPercentage;
     }
-    if (students.length === 0 || catalogProgressEntries.length === 0) {
+    if (enrichedStudents.length === 0 || catalogProgressEntries.length === 0) {
       return undefined;
     }
 
-    const totalPercentage = students.reduce((acc, student) => {
-      const completedIds = (lessonsByStudent.get(student.id) ?? []).map((l) => l.catalogLessonId);
-      return acc + getCourseProgressSummary(completedIds).percentage;
-    }, 0);
+    const totalPercentage = enrichedStudents.reduce(
+      (acc, student) => acc + student.lessonProgress.percentage,
+      0
+    );
 
-    return Math.round(totalPercentage / students.length);
-  }, [
-    data.completedLessonsPercentage,
-    students,
-    catalogProgressEntries.length,
-    lessonsByStudent,
-  ]);
+    return Math.round(totalPercentage / enrichedStudents.length);
+  }, [data.completedLessonsPercentage, enrichedStudents, catalogProgressEntries.length]);
 
   // Apenas entradas que possuem texto de feedback preenchido
   const feedbackEntries = useMemo(
@@ -478,6 +496,19 @@ export function ProfessorDashboard() {
     });
   }, [feedbackEntries, selectedStudentFilter, feedbackSearch, lessonsById]);
 
+  const visibleFeedbacks = useMemo(
+    () =>
+      showAllFeedbacks
+        ? filteredFeedbacks
+        : filteredFeedbacks.slice(0, INITIAL_VISIBLE_FEEDBACKS),
+    [filteredFeedbacks, showAllFeedbacks]
+  );
+
+  const hiddenFeedbacksCount = Math.max(
+    0,
+    filteredFeedbacks.length - INITIAL_VISIBLE_FEEDBACKS
+  );
+
   const getBadgeStyle = (tone: 'green' | 'blue' | 'yellow' | 'red') => {
     if (tone === 'red') return { bg: '#FEE2E2', text: '#DC2626' };
     if (tone === 'yellow') return { bg: '#FEF3C7', text: '#92400E' };
@@ -512,6 +543,7 @@ export function ProfessorDashboard() {
         </span>
       </div>
 
+      {/* Cards de Métricas com Visão Individual por Aluno */}
       <section className="dashboard-metrics" aria-label="Métricas da turma">
         <DashboardMetricCard
           label="Alunos acompanhados"
@@ -520,14 +552,78 @@ export function ProfessorDashboard() {
           icon={Users}
           tone="beige"
         />
+
+        {/* Card de Assiduidade com Detalhe por Aluno */}
         <DashboardMetricCard
           label="Assiduidade média"
           value={averageAttendance === null ? '—' : `${averageAttendance}%`}
-          description={`${studentsBelowRecommended} aluno(s) abaixo da assiduidade recomendada de 75%.`}
+          description={`${studentsBelowRecommended} aluno(s) abaixo da meta de 75%.`}
           icon={studentsBelowRecommended > 0 ? AlertTriangle : ShieldCheck}
           tone={studentsBelowRecommended > 0 ? 'red' : 'green'}
           progress={averageAttendance ?? undefined}
-        />
+        >
+          {enrichedStudents.length > 0 && (
+            <div
+              style={{
+                marginTop: '0.65rem',
+                paddingTop: '0.55rem',
+                borderTop: '1px dashed #D6C7B2',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.3rem',
+              }}
+            >
+              {enrichedStudents.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() =>
+                    setEngagementModalTarget({
+                      studentName: st.name,
+                      breakdown: st.breakdown,
+                    })
+                  }
+                  title="Clique para abrir o detalhamento de assiduidade"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.4rem',
+                    background: 'none',
+                    border: 'none',
+                    padding: '0.15rem 0',
+                    cursor: 'pointer',
+                    fontSize: '0.78rem',
+                    textAlign: 'left',
+                    color: '#181818',
+                  }}
+                >
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {st.name.split(' ')[0]}
+                  </span>
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      color: st.effectiveScore < 75 ? '#DC2626' : '#166534',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {st.effectiveScore}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </DashboardMetricCard>
+
+        {/* Card de Lições Concluídas com Detalhe por Aluno */}
         <DashboardMetricCard
           label="Lições concluídas"
           value={
@@ -536,12 +632,55 @@ export function ProfessorDashboard() {
           description={
             computedClassLessonsPercentage === undefined
               ? 'Aguardando este dado no serviço do dashboard.'
-              : 'Progresso médio da turma no módulo First Step.'
+              : 'Avanço por aluno no módulo First Step:'
           }
           icon={BookOpen}
           tone="yellow"
           progress={computedClassLessonsPercentage}
-        />
+        >
+          {enrichedStudents.length > 0 && (
+            <div
+              style={{
+                marginTop: '0.65rem',
+                paddingTop: '0.55rem',
+                borderTop: '1px dashed #D6C7B2',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.3rem',
+              }}
+            >
+              {enrichedStudents.map((st) => (
+                <div
+                  key={st.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.4rem',
+                    fontSize: '0.78rem',
+                    color: '#181818',
+                  }}
+                >
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {st.name.split(' ')[0]}
+                  </span>
+                  <span style={{ fontWeight: 800, color: '#555555', flexShrink: 0 }}>
+                    {st.lessonProgress.completedCount}/{st.lessonProgress.totalLessons} (
+                    {st.lessonProgress.percentage}%)
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </DashboardMetricCard>
+
         <DashboardMetricCard
           label="Tarefas para corrigir"
           value={String(data.pendingGradingCount)}
@@ -640,10 +779,7 @@ export function ProfessorDashboard() {
             <tbody>
               {filteredStudents.length > 0 ? (
                 filteredStudents.map((student) => {
-                  const studentCompletedIds = (lessonsByStudent.get(student.id) ?? []).map(
-                    (l) => l.catalogLessonId
-                  );
-                  const progress = getCourseProgressSummary(studentCompletedIds);
+                  const progress = student.lessonProgress;
                   const scoreColors =
                     student.effectiveScore < 60
                       ? { bg: '#FEE2E2', text: '#DC2626' }
@@ -762,7 +898,7 @@ export function ProfessorDashboard() {
         </div>
       </div>
 
-      {/* Modal de Detalhamento da Assiduidade Automática */}
+      {/* Modal de Detalhamento da Assiduidade Automática (60% Tarefas + 40% Constância, sem notas) */}
       {engagementModalTarget && (
         <div
           style={{
@@ -808,7 +944,7 @@ export function ProfessorDashboard() {
               Assiduidade — {engagementModalTarget.studentName}
             </h2>
             <p style={{ color: '#555555', fontSize: '0.88rem', marginTop: 0, marginBottom: '1.25rem' }}>
-              Índice calculado automaticamente com base nas aulas concluídas, entregas de tarefas e notas.
+              Índice calculado automaticamente com base na entrega de tarefas e constância nas aulas.
             </p>
 
             <div
@@ -851,7 +987,7 @@ export function ProfessorDashboard() {
                   <FileCheck2 size={18} color="var(--brand-red)" />
                   <div>
                     <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>
-                      Tarefas no Prazo (Peso 50%)
+                      Tarefas no Prazo (Peso 60%)
                     </div>
                     <div style={{ fontSize: '0.8rem', color: '#555555' }}>
                       {engagementModalTarget.breakdown.relevantTasksCount > 0
@@ -877,7 +1013,7 @@ export function ProfessorDashboard() {
                   <BookOpen size={18} color="#181818" />
                   <div>
                     <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>
-                      Constância nas Aulas (Peso 30%)
+                      Constância nas Aulas (Peso 40%)
                     </div>
                     <div style={{ fontSize: '0.8rem', color: '#555555' }}>
                       {engagementModalTarget.breakdown.completedLessonsCount} de{' '}
@@ -889,32 +1025,6 @@ export function ProfessorDashboard() {
                   </div>
                 </div>
                 <strong>{engagementModalTarget.breakdown.lessonsComponentScore}%</strong>
-              </div>
-
-              <div
-                style={{
-                  border: '1.5px solid #181818',
-                  borderRadius: '10px',
-                  padding: '0.75rem 0.9rem',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <Award size={18} color="#166534" />
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>
-                      Aproveitamento nas Notas (Peso 20%)
-                    </div>
-                    <div style={{ fontSize: '0.8rem', color: '#555555' }}>
-                      {engagementModalTarget.breakdown.averageGrade !== null
-                        ? `Média das correções: ${engagementModalTarget.breakdown.averageGrade}/10`
-                        : 'Nenhuma tarefa avaliada com nota ainda'}
-                    </div>
-                  </div>
-                </div>
-                <strong>{engagementModalTarget.breakdown.gradesComponentScore}%</strong>
               </div>
             </div>
 
@@ -938,7 +1048,7 @@ export function ProfessorDashboard() {
         </div>
       )}
 
-      {/* Seção de Feedbacks das Aulas */}
+      {/* Seção de Feedbacks das Aulas (com limite inicial de 4 comentários) */}
       <section
         aria-label="Feedbacks das aulas concluídas"
         style={{
@@ -966,7 +1076,9 @@ export function ProfessorDashboard() {
               </h2>
             </div>
             <p style={{ color: '#555555', fontSize: '0.85rem', margin: '0.25rem 0 0 0' }}>
-              Comentários enviados pelos alunos ao concluírem cada lição do catálogo.
+              {filteredFeedbacks.length > INITIAL_VISIBLE_FEEDBACKS && !showAllFeedbacks
+                ? `Exibindo os ${INITIAL_VISIBLE_FEEDBACKS} comentários mais recentes de ${filteredFeedbacks.length}.`
+                : 'Comentários enviados pelos alunos ao concluírem cada lição do catálogo.'}
             </p>
           </div>
 
@@ -1061,85 +1173,122 @@ export function ProfessorDashboard() {
               <code> GET /api/Lesson/catalog/feedbacks </code> está ativo na API.
             </span>
           </div>
-        ) : filteredFeedbacks.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-            {filteredFeedbacks.map((entry) => {
-              const catalogLesson = lessonsById.get(entry.catalogLessonId);
-              const lessonTitle = catalogLesson?.title ?? entry.catalogLessonId;
+        ) : visibleFeedbacks.length > 0 ? (
+          <>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {visibleFeedbacks.map((entry) => {
+                const catalogLesson = lessonsById.get(entry.catalogLessonId);
+                const lessonTitle = catalogLesson?.title ?? entry.catalogLessonId;
 
-              return (
-                <article
-                  key={entry.id}
-                  style={{
-                    backgroundColor: '#FDFBF7',
-                    border: '1.5px solid #E2D7C5',
-                    borderRadius: '10px',
-                    padding: '1rem 1.25rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.55rem',
-                  }}
-                >
-                  <div
+                return (
+                  <article
+                    key={entry.id}
                     style={{
+                      backgroundColor: '#FDFBF7',
+                      border: '1.5px solid #E2D7C5',
+                      borderRadius: '10px',
+                      padding: '1rem 1.25rem',
                       display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '0.5rem',
+                      flexDirection: 'column',
+                      gap: '0.55rem',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                      <strong style={{ color: '#181818', fontSize: '0.95rem' }}>
-                        {entry.studentName}
-                      </strong>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        <strong style={{ color: '#181818', fontSize: '0.95rem' }}>
+                          {entry.studentName}
+                        </strong>
+                        <span
+                          style={{
+                            backgroundColor: '#F4EFE6',
+                            color: '#181818',
+                            border: '1px solid #181818',
+                            borderRadius: '999px',
+                            padding: '0.15rem 0.65rem',
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {lessonTitle}
+                        </span>
+                      </div>
+
                       <span
                         style={{
-                          backgroundColor: '#F4EFE6',
-                          color: '#181818',
-                          border: '1px solid #181818',
-                          borderRadius: '999px',
-                          padding: '0.15rem 0.65rem',
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          color: '#555555',
+                          fontSize: '0.8rem',
                         }}
                       >
-                        {lessonTitle}
+                        <Calendar size={14} />
+                        {formatFeedbackDate(entry.completedAt)}
                       </span>
                     </div>
 
-                    <span
+                    <p
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        color: '#555555',
-                        fontSize: '0.8rem',
+                        margin: 0,
+                        color: '#222222',
+                        fontSize: '0.92rem',
+                        lineHeight: 1.5,
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #EFE7DA',
+                        borderRadius: '8px',
+                        padding: '0.75rem 0.9rem',
                       }}
                     >
-                      <Calendar size={14} />
-                      {formatFeedbackDate(entry.completedAt)}
-                    </span>
-                  </div>
+                      "{entry.feedback}"
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
 
-                  <p
-                    style={{
-                      margin: 0,
-                      color: '#222222',
-                      fontSize: '0.92rem',
-                      lineHeight: 1.5,
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid #EFE7DA',
-                      borderRadius: '8px',
-                      padding: '0.75rem 0.9rem',
-                    }}
-                  >
-                    "{entry.feedback}"
-                  </p>
-                </article>
-              );
-            })}
-          </div>
+            {hiddenFeedbacksCount > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1.15rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAllFeedbacks((prev) => !prev)}
+                  style={{
+                    backgroundColor: '#F4EFE6',
+                    color: '#181818',
+                    border: '2px solid #181818',
+                    borderRadius: '10px',
+                    padding: '0.55rem 1.2rem',
+                    fontWeight: 800,
+                    fontSize: '0.85rem',
+                    cursor: 'pointer',
+                    boxShadow: '2px 2px 0px #181818',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                  }}
+                >
+                  {showAllFeedbacks ? (
+                    <>
+                      <span>Mostrar menos</span>
+                      <ChevronUp size={16} />
+                    </>
+                  ) : (
+                    <>
+                      <span>Ver mais feedbacks (+{hiddenFeedbacksCount})</span>
+                      <ChevronDown size={16} />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <div
             style={{
