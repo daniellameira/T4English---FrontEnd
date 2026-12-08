@@ -123,6 +123,10 @@ describe('Página Login (Perfis de Acesso e Interações)', () => {
     await waitFor(() => {
       expect(screen.getByText('E-mail ou senha inválidos.')).toBeInTheDocument();
     });
+    expect((screen.getByPlaceholderText('seu@email.com') as HTMLInputElement).value).toBe(
+      'errado@t4english.com'
+    );
+    expect((screen.getByPlaceholderText('••••••••') as HTMLInputElement).value).toBe('000000');
     expect(loginMock).not.toHaveBeenCalled();
   });
 });

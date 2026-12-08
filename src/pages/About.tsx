@@ -8,6 +8,7 @@ import {
   GraduationCap,
   LogIn,
   Sparkles,
+  Compass,
 } from 'lucide-react';
 
 const WHATSAPP_URL =
@@ -166,8 +167,6 @@ export function About() {
     window.speechSynthesis.speak(utterance);
   };
 
-  const isFluencyPlaying = speakingWord === 'Fluency';
-
   return (
     <div
       style={{
@@ -271,7 +270,7 @@ export function About() {
           transform: translateY(-4px);
           box-shadow: 7px 7px 0px #181818 !important;
         }
-        @media (max-width: 900px) {
+        @media (max-width: 980px) {
           .header-center-links {
             display: none !important;
           }
@@ -289,39 +288,42 @@ export function About() {
       `}</style>
 
       {/* Símbolos IPA Flutuantes */}
-      {ABOUT_FLOATING_IPA.map((item, idx) => (
-        <button
-          key={`${item.symbol}-${idx}`}
-          type="button"
-          onClick={() => playPronunciation(item.word)}
-          title={`Ouvir exemplo: "${item.word}"`}
-          className={`about-ipa-float${item.hideOnMobile ? ' about-ipa-hide-mobile' : ''}`}
-          style={
-            {
-              position: 'absolute',
-              top: item.top,
-              left: item.left,
-              right: item.right,
-              '--rot': item.rotate,
-              animationDelay: item.delay,
-              backgroundColor: 'rgba(255, 255, 255, 0.92)',
-              border: '2.5px solid rgba(24, 24, 24, 0.65)',
-              borderRadius: '16px',
-              padding: '0.4rem 0.85rem',
-              fontSize: item.size,
-              fontWeight: 900,
-              color: item.color,
-              opacity: 0.85,
-              cursor: 'pointer',
-              boxShadow: '3px 3px 0px rgba(24, 24, 24, 0.3)',
-              zIndex: 2,
-              fontFamily: 'serif',
-            } as CSSProperties
-          }
-        >
-          {item.symbol}
-        </button>
-      ))}
+      {ABOUT_FLOATING_IPA.map((item, idx) => {
+        const isPlaying = speakingWord === item.word;
+        return (
+          <button
+            key={`${item.symbol}-${idx}`}
+            type="button"
+            onClick={() => playPronunciation(item.word)}
+            title={`Ouvir exemplo: "${item.word}"`}
+            className={`about-ipa-float${item.hideOnMobile ? ' about-ipa-hide-mobile' : ''}`}
+            style={
+              {
+                position: 'absolute',
+                top: item.top,
+                left: item.left,
+                right: item.right,
+                '--rot': item.rotate,
+                animationDelay: item.delay,
+                backgroundColor: isPlaying ? '#FEF3C7' : 'rgba(255, 255, 255, 0.92)',
+                border: '2.5px solid rgba(24, 24, 24, 0.65)',
+                borderRadius: '16px',
+                padding: '0.4rem 0.85rem',
+                fontSize: item.size,
+                fontWeight: 900,
+                color: item.color,
+                opacity: isPlaying ? 1 : 0.85,
+                cursor: 'pointer',
+                boxShadow: '3px 3px 0px rgba(24, 24, 24, 0.3)',
+                zIndex: 2,
+                fontFamily: 'serif',
+              } as CSSProperties
+            }
+          >
+            {item.symbol}
+          </button>
+        );
+      })}
 
       {/* Barra Superior Estilo Doodle Flutuante */}
       <header
@@ -356,8 +358,8 @@ export function About() {
               flexWrap: 'wrap',
             }}
           >
-            {/* Esquerda: Logo + Pílula Interativa de Pronúncia */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+            {/* Esquerda: Logo */}
+            <div style={{ display: 'flex', alignItems: 'center' }}>
               <Link
                 to="/"
                 style={{
@@ -369,33 +371,6 @@ export function About() {
               >
                 <HeaderLogo />
               </Link>
-
-              <button
-                type="button"
-                onClick={() => playPronunciation('Fluency')}
-                title="Ouvir pronúncia da palavra do dia"
-                className="header-doodle-btn"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.45rem',
-                  backgroundColor: isFluencyPlaying ? '#FEE2E2' : '#FEF3C7',
-                  color: '#181818',
-                  border: '2px solid #181818',
-                  borderRadius: '999px',
-                  padding: '0.35rem 0.85rem',
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: '2px 2px 0px #181818',
-                }}
-              >
-                <Volume2 size={15} color="#E05A67" />
-                <span>Fluency</span>
-                <span style={{ fontFamily: 'serif', color: '#E05A67', fontWeight: 900 }}>
-                  /ˈfluː.ən.si/
-                </span>
-              </button>
             </div>
 
             {/* Centro: Navegação Rápida pela Página */}
@@ -414,8 +389,29 @@ export function About() {
               </a>
             </nav>
 
-            {/* Direita: Ações Principais */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            {/* Direita: Cápsulas Principais */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <Link
+                to="/nivelamento"
+                className="header-doodle-btn"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  textDecoration: 'none',
+                  color: '#181818',
+                  fontWeight: 800,
+                  fontSize: '0.92rem',
+                  padding: '0.55rem 1.05rem',
+                  borderRadius: '11px',
+                  border: '2.5px solid #181818',
+                  backgroundColor: '#FEF3C7',
+                  boxShadow: '3px 3px 0px #181818',
+                }}
+              >
+                <Compass size={16} color="#E05A67" /> Trilha & Nivelamento
+              </Link>
+
               <Link
                 to="/"
                 className="header-doodle-btn"
@@ -847,7 +843,7 @@ export function About() {
                 fontSize: '1rem',
               }}
             >
-              Acesse o portal do aluno para explorar suas aulas ou tire suas
+              Descubra seu nível atual, acesse o portal do aluno ou tire suas
               dúvidas diretamente pelo WhatsApp.
             </p>
             <div
@@ -879,6 +875,29 @@ export function About() {
                 onMouseLeave={(e) => (e.currentTarget.style.transform = 'translateY(0)')}
               >
                 <LogIn size={20} /> Acessar Plataforma
+              </Link>
+
+              <Link
+                to="/nivelamento"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  backgroundColor: '#FEF3C7',
+                  color: '#181818',
+                  border: '3px solid #181818',
+                  borderRadius: '10px',
+                  padding: '0.9rem 1.75rem',
+                  fontWeight: 800,
+                  fontSize: '1.05rem',
+                  textDecoration: 'none',
+                  boxShadow: '4px 4px 0px #181818',
+                  transition: 'transform 0.15s ease',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-3px)')}
+                onMouseLeave={(e) => (e.currentTarget.style.transform = 'translateY(0)')}
+              >
+                <Compass size={20} color="#E05A67" /> Trilha & Nivelamento
               </Link>
 
               <a

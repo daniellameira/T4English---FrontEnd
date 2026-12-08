@@ -17,7 +17,15 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = error.config?.url
+      ?.split('?')[0]
+      .replace(/\/+$/, '')
+      .toLowerCase();
+    const isLoginRequest = requestUrl?.endsWith('/auth/login') ?? false;
+    const isLoginPage =
+      window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/login';
+
+    if (error.response?.status === 401 && !isLoginRequest && !isLoginPage) {
       localStorage.removeItem('@T4English:token');
       localStorage.removeItem('@T4English:user');
       window.location.href = '/login';

@@ -4,6 +4,32 @@ import { useAuth } from '../contexts/AuthContext';
 import { api } from '../api/client';
 import { Lock, Mail, AlertCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 
+function extractLoginErrorMessage(err: unknown): string {
+  const fallback = 'E-mail ou senha inválidos. Verifique suas credenciais e tente novamente.';
+
+  if (typeof err !== 'object' || err === null || !('response' in err)) {
+    return fallback;
+  }
+
+  const responseData = (
+    err as {
+      response?: {
+        data?: string | { message?: string; detail?: string; title?: string };
+      };
+    }
+  ).response?.data;
+
+  if (typeof responseData === 'string' && responseData.trim().length > 0) {
+    return responseData;
+  }
+
+  if (typeof responseData === 'object' && responseData !== null) {
+    return responseData.message || responseData.detail || responseData.title || fallback;
+  }
+
+  return fallback;
+}
+
 export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,6 +53,8 @@ export function Login() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+
     setError('');
     setLoading(true);
 
@@ -43,53 +71,51 @@ export function Login() {
         navigate('/dashboard/student');
       }
     } catch (err: unknown) {
-      const message =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { message?: string } } }).response?.data?.message
-          : undefined;
-
-      setError(message || 'Falha ao realizar login. Verifique suas credenciais.');
+      setError(extractLoginErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      width: '100vw',
-      display: 'flex',
-      position: 'relative', // Permite o posicionamento absoluto do card e do botão
-      overflow: 'hidden',
-      fontFamily: 'sans-serif',
-      backgroundImage: 'url("/Fundo-Login.png")', // Certifique-se de que a imagem está na pasta public
-      backgroundSize: 'cover', // Faz com que a imagem cubra toda a tela
-      backgroundPosition: 'center',
-      backgroundRepeat: 'no-repeat',
-      backgroundAttachment: 'fixed'
-    }}>
-      
-      {/* Botão para voltar à Home */}
-      <Link to="/" style={{
-        position: 'absolute',
-        top: '2rem',
-        left: '2rem',
+    <div
+      style={{
+        minHeight: '100vh',
+        width: '100vw',
         display: 'flex',
-        alignItems: 'center',
-        gap: '0.5rem',
-        color: '#181818', 
-        textDecoration: 'none',
-        fontWeight: 600,
-        fontSize: '0.9rem',
-        backgroundColor: 'rgba(255, 255, 255, 0.95)',
-        padding: '0.6rem 1.2rem',
-        borderRadius: '50px',
-        boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-        border: '1px solid rgba(0,0,0,0.1)',
-        backdropFilter: 'blur(4px)',
-        transition: 'all 0.2s ease',
-        zIndex: 10
+        position: 'relative',
+        overflow: 'hidden',
+        fontFamily: 'sans-serif',
+        backgroundImage: 'url("/Fundo-Login.png")',
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+        backgroundAttachment: 'fixed',
       }}
+    >
+      {/* Botão para voltar à Home */}
+      <Link
+        to="/"
+        style={{
+          position: 'absolute',
+          top: '2rem',
+          left: '2rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+          color: '#181818',
+          textDecoration: 'none',
+          fontWeight: 600,
+          fontSize: '0.9rem',
+          backgroundColor: 'rgba(255, 255, 255, 0.95)',
+          padding: '0.6rem 1.2rem',
+          borderRadius: '50px',
+          boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
+          border: '1px solid rgba(0,0,0,0.1)',
+          backdropFilter: 'blur(4px)',
+          transition: 'all 0.2s ease',
+          zIndex: 10,
+        }}
         onMouseEnter={(e) => {
           e.currentTarget.style.backgroundColor = '#ffffff';
           e.currentTarget.style.transform = 'translateY(-2px)';
@@ -105,21 +131,22 @@ export function Login() {
       </Link>
 
       {/* Card do Formulário */}
-      <div style={{
-        position: 'absolute', 
-        top: '50%',           
-        right: '18%', // Ajustado ligeiramente para alinhar melhor com a sua imagem
-        transform: 'translateY(-50%)', 
-        backgroundColor: '#FFFFFF',
-        padding: '3rem 2.5rem',
-        borderRadius: '12px',
-        border: '3px solid #181818', // Borda no estilo T4 English
-        boxShadow: '6px 6px 0px rgba(24, 24, 24, 1)', // Sombra sólida estilo Doodle
-        width: '100%',
-        maxWidth: '440px',
-        zIndex: 10
-      }}>
-
+      <div
+        style={{
+          position: 'absolute',
+          top: '50%',
+          right: '18%',
+          transform: 'translateY(-50%)',
+          backgroundColor: '#FFFFFF',
+          padding: '3rem 2.5rem',
+          borderRadius: '12px',
+          border: '3px solid #181818',
+          boxShadow: '6px 6px 0px rgba(24, 24, 24, 1)',
+          width: '100%',
+          maxWidth: '440px',
+          zIndex: 10,
+        }}
+      >
         {/* Logo em destaque */}
         <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
           <img
@@ -127,34 +154,39 @@ export function Login() {
             alt="T4 English"
             style={{ height: '150px', objectFit: 'contain', mixBlendMode: 'multiply' }}
           />
-          <h2 style={{ 
-            fontSize: '1.2rem', 
-            color: '#181818', 
-            marginTop: '0.75rem', 
-            fontWeight: 800,
-            textTransform: 'uppercase', // "ACESSE SUA CONTA" conforme imagem
-            letterSpacing: '0.5px'
-          }}>
+          <h2
+            style={{
+              fontSize: '1.2rem',
+              color: '#181818',
+              marginTop: '0.75rem',
+              fontWeight: 800,
+              textTransform: 'uppercase',
+              letterSpacing: '0.5px',
+            }}
+          >
             Acesse sua conta
           </h2>
         </div>
 
         {/* Alerta de Erro */}
         {error && (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            backgroundColor: '#FEE2E2',
-            color: '#DC2626',
-            padding: '0.75rem',
-            borderRadius: '6px',
-            border: '2px solid #DC2626',
-            marginBottom: '1.25rem',
-            fontSize: '0.85rem',
-            fontWeight: 'bold'
-          }}>
-            <AlertCircle size={18} />
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              backgroundColor: '#FEE2E2',
+              color: '#DC2626',
+              padding: '0.75rem',
+              borderRadius: '6px',
+              border: '2px solid #DC2626',
+              marginBottom: '1.25rem',
+              fontSize: '0.85rem',
+              fontWeight: 'bold',
+            }}
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0 }} />
             <span>{error}</span>
           </div>
         )}
@@ -162,21 +194,32 @@ export function Login() {
         <form onSubmit={handleSubmit}>
           {/* Campo E-mail */}
           <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.85rem', color: '#181818', fontWeight: 700 }}>
+            <label
+              style={{
+                display: 'block',
+                marginBottom: '0.5rem',
+                fontSize: '0.85rem',
+                color: '#181818',
+                fontWeight: 700,
+              }}
+            >
               E-mail
             </label>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              border: '2px solid #E2D7C5',
-              borderRadius: '8px',
-              padding: '0.75rem',
-              backgroundColor: '#FDFBF7',
-              transition: 'border-color 0.2s'
-            }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                border: '2px solid #E2D7C5',
+                borderRadius: '8px',
+                padding: '0.75rem',
+                backgroundColor: '#FDFBF7',
+                transition: 'border-color 0.2s',
+              }}
+            >
               <Mail size={18} color="#555555" style={{ marginRight: '8px' }} />
               <input
                 type="email"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -186,7 +229,7 @@ export function Login() {
                   width: '100%',
                   backgroundColor: 'transparent',
                   color: '#181818',
-                  fontSize: '1rem' // Reduzido para ficar mais proporcional
+                  fontSize: '1rem',
                 }}
                 placeholder="seu@email.com"
               />
@@ -195,21 +238,32 @@ export function Login() {
 
           {/* Campo Senha COM BOTÃO DE VISUALIZAÇÃO */}
           <div style={{ marginBottom: '2rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem', color: '#181818', fontWeight: 700 }}>
+            <label
+              style={{
+                display: 'block',
+                marginBottom: '0.5rem',
+                fontSize: '0.9rem',
+                color: '#181818',
+                fontWeight: 700,
+              }}
+            >
               Senha
             </label>
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              border: '2px solid #E2D7C5',
-              borderRadius: '8px',
-              padding: '0.75rem',
-              backgroundColor: '#FDFBF7'
-            }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                border: '2px solid #E2D7C5',
+                borderRadius: '8px',
+                padding: '0.75rem',
+                backgroundColor: '#FDFBF7',
+              }}
+            >
               <Lock size={18} color="#555555" style={{ marginRight: '8px' }} />
-              
+
               <input
-                type={showPassword ? 'text' : 'password'} // Alterna entre text e password
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -219,16 +273,15 @@ export function Login() {
                   width: '100%',
                   backgroundColor: 'transparent',
                   color: '#181818',
-                  fontSize: '1.05rem'
+                  fontSize: '1.05rem',
                 }}
                 placeholder="••••••••"
               />
 
-              {/* Botão de Mostrar/Ocultar */}
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                title={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                title={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -237,7 +290,7 @@ export function Login() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#555555'
+                  color: '#555555',
                 }}
               >
                 {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
@@ -254,14 +307,14 @@ export function Login() {
               padding: '1rem',
               backgroundColor: '#E05A67',
               color: '#FFFFFF',
-              border: '2px solid #181818', 
+              border: '2px solid #181818',
               borderRadius: '8px',
               cursor: loading ? 'not-allowed' : 'pointer',
               fontWeight: 'bold',
               fontSize: '1.1rem',
-              boxShadow: '3px 3px 0px #181818', 
+              boxShadow: '3px 3px 0px #181818',
               transition: 'all 0.1s ease',
-              transform: loading ? 'translate(2px, 2px)' : 'none'
+              transform: loading ? 'translate(2px, 2px)' : 'none',
             }}
             onMouseDown={(e) => {
               e.currentTarget.style.transform = 'translate(2px, 2px)';
@@ -275,7 +328,6 @@ export function Login() {
             {loading ? 'Entrando...' : 'Entrar'}
           </button>
         </form>
-
       </div>
     </div>
   );

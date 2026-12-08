@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ProfessorDashboardApiResponse, ProfessorDashboardData } from '../types/dashboard';
 import { professorDashboardMock } from '../data/dashboardMocks';
@@ -794,7 +795,20 @@ export function ProfessorDashboard() {
                       style={{ borderBottom: '1px solid #F4EFE6', fontSize: '0.9rem' }}
                     >
                       <td style={{ padding: '0.85rem 0.75rem', fontWeight: 600, color: '#181818' }}>
-                        {student.name}
+                        <Link
+                          to={`/student-performance/${student.id}`}
+                          title="Ver desempenho completo deste aluno"
+                          style={{
+                            color: '#181818',
+                            textDecoration: 'underline',
+                            textDecorationColor: '#E05A67',
+                            textDecorationThickness: '2px',
+                            textUnderlineOffset: '3px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {student.name}
+                        </Link>
                       </td>
                       <td style={{ padding: '0.85rem 0.75rem', color: '#555555' }}>
                         {student.email}

@@ -6,6 +6,7 @@ import {
   LogOut,
   LayoutDashboard,
   Users,
+  UserCheck,
   FileText,
   PlayCircle,
   BookOpen,
@@ -91,11 +92,26 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
+  const [routeProgress, setRouteProgress] = useState<number>(0);
   const [radar, setRadar] = useState<RadarSummary>({
     pendingAssignments: 0,
     pendingExams: 0,
     loaded: false,
   });
+
+  // Barra de progresso rápida e não bloqueante a cada mudança de rota
+  useEffect(() => {
+    setRouteProgress(35);
+    const step1 = window.setTimeout(() => setRouteProgress(82), 70);
+    const step2 = window.setTimeout(() => setRouteProgress(100), 210);
+    const reset = window.setTimeout(() => setRouteProgress(0), 420);
+
+    return () => {
+      window.clearTimeout(step1);
+      window.clearTimeout(step2);
+      window.clearTimeout(reset);
+    };
+  }, [location.pathname]);
 
   const handleLogout = () => {
     logout();
@@ -135,6 +151,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
     ? [
         { to: dashboardPath, label: 'Dashboard', icon: LayoutDashboard, section: 'primary' },
         { to: '/students', label: 'Gerenciar Alunos', icon: Users, section: 'primary' },
+        {
+          to: '/student-performance',
+          label: 'Desempenho por Aluno',
+          icon: UserCheck,
+          section: 'primary',
+        },
         { to: '/assignments', label: 'Tarefas', icon: FileText, section: 'secondary' },
         { to: '/exams', label: 'Provas e Avaliações', icon: FileSpreadsheet, section: 'secondary' },
         { to: '/reports', label: 'Boletim', icon: Award, section: 'secondary' },
@@ -168,7 +190,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
     const Icon = item.icon;
     const isActive =
       location.pathname === item.to ||
-      (item.to === '/study-materials' && location.pathname.startsWith('/lesson/'));
+      (item.to === '/study-materials' && location.pathname.startsWith('/lesson/')) ||
+      (item.to === '/student-performance' && location.pathname.startsWith('/student-performance'));
     const isHovered = hoveredPath === item.to && !isActive;
 
     return (
@@ -258,6 +281,50 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: 'var(--bg-light)' }}>
+      <style>{`
+        @keyframes t4PageFadeSlide {
+          0% {
+            opacity: 0;
+            transform: translateY(7px);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        .t4-route-content {
+          animation: t4PageFadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+      `}</style>
+
+      {/* Barra de progresso superior não bloqueante */}
+      {routeProgress > 0 && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            height: '3.5px',
+            zIndex: 9999,
+            pointerEvents: 'none',
+            backgroundColor: 'transparent',
+          }}
+        >
+          <div
+            style={{
+              height: '100%',
+              width: `${routeProgress}%`,
+              backgroundColor: '#E05A67',
+              boxShadow: '0 0 8px rgba(224, 90, 103, 0.65)',
+              transition: 'width 0.16s ease-out, opacity 0.2s ease',
+              opacity: routeProgress === 100 ? 0.6 : 1,
+            }}
+          />
+        </div>
+      )}
+
       {/* Sidebar Lateral */}
       <aside
         style={{
@@ -291,7 +358,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           />
         </div>
 
-        {/* Links de Navegação Dinâmicos (com rolagem interna caso novos itens sejam adicionados) */}
+        {/* Links de Navegação Dinâmicos */}
         <nav
           aria-label="Menu principal"
           style={{
@@ -514,7 +581,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Conteúdo Principal */}
+      {/* Conteúdo Principal com micro-transição suave por rota */}
       <main
         style={{
           flex: 1,
@@ -526,7 +593,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
           backgroundAttachment: 'fixed',
         }}
       >
-        {children}
+        <div key={location.pathname} className="t4-route-content">
+          {children}
+        </div>
       </main>
     </div>
   );

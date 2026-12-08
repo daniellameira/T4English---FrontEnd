@@ -20,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Minus,
+  Compass,
 } from 'lucide-react';
 
 const WHATSAPP_URL =
@@ -61,7 +62,6 @@ interface StudentCommentItem {
 }
 
 const FLOATING_IPA_SYMBOLS: FloatingIpaItem[] = [
-  // Topo / Hero
   { symbol: '/ə/', word: 'about', top: '4%', left: '3%', color: '#E05A67', rotate: '-8deg', delay: '0s', size: '1.85rem' },
   { symbol: '/θ/', word: 'think', top: '8%', left: '13%', color: '#181818', rotate: '6deg', delay: '0.7s', size: '1.65rem', hideOnMobile: true },
   { symbol: '/ʃ/', word: 'ship', top: '6%', right: '13%', color: '#181818', rotate: '-6deg', delay: '1.3s', size: '1.7rem', hideOnMobile: true },
@@ -69,25 +69,21 @@ const FLOATING_IPA_SYMBOLS: FloatingIpaItem[] = [
   { symbol: '/iː/', word: 'see', top: '15%', left: '5%', color: '#181818', rotate: '7deg', delay: '1.6s', size: '1.6rem' },
   { symbol: '/uː/', word: 'blue', top: '16%', right: '5%', color: '#E05A67', rotate: '-7deg', delay: '0.9s', size: '1.65rem' },
 
-  // Seção IPA Showcase
   { symbol: '/æ/', word: 'cat', top: '23%', left: '2.5%', color: '#181818', rotate: '-5deg', delay: '1.1s', size: '1.8rem' },
   { symbol: '/ʤ/', word: 'job', top: '23%', right: '2.5%', color: '#181818', rotate: '7deg', delay: '1.9s', size: '1.75rem' },
   { symbol: '/eɪ/', word: 'day', top: '31%', left: '8%', color: '#E05A67', rotate: '9deg', delay: '0.5s', size: '1.6rem', hideOnMobile: true },
   { symbol: '/aɪ/', word: 'time', top: '32%', right: '8%', color: '#181818', rotate: '-8deg', delay: '1.4s', size: '1.6rem', hideOnMobile: true },
 
-  // Meio / Recursos
   { symbol: '/tʃ/', word: 'check', top: '40%', left: '2.5%', color: '#E05A67', rotate: '8deg', delay: '0.6s', size: '1.75rem' },
   { symbol: '/ð/', word: 'this', top: '41%', right: '2.5%', color: '#E05A67', rotate: '-9deg', delay: '1.5s', size: '1.8rem' },
   { symbol: '/ɑː/', word: 'father', top: '49%', left: '7%', color: '#181818', rotate: '-6deg', delay: '1.0s', size: '1.6rem', hideOnMobile: true },
   { symbol: '/ɔː/', word: 'law', top: '50%', right: '7%', color: '#E05A67', rotate: '6deg', delay: '1.8s', size: '1.6rem', hideOnMobile: true },
 
-  // Seção Recursos -> Pilares
   { symbol: '/ʊ/', word: 'book', top: '58%', left: '3%', color: '#181818', rotate: '-7deg', delay: '0.3s', size: '1.75rem' },
   { symbol: '/ʒ/', word: 'vision', top: '59%', right: '3%', color: '#181818', rotate: '6deg', delay: '1.2s', size: '1.75rem' },
   { symbol: '/ɔɪ/', word: 'boy', top: '66%', left: '8%', color: '#E05A67', rotate: '5deg', delay: '0.8s', size: '1.55rem', hideOnMobile: true },
   { symbol: '/aʊ/', word: 'now', top: '67%', right: '8%', color: '#181818', rotate: '-6deg', delay: '1.6s', size: '1.55rem', hideOnMobile: true },
 
-  // Parte Inferior / Missão, Visão e Valores
   { symbol: '/ɪ/', word: 'sit', top: '74%', left: '3%', color: '#E05A67', rotate: '5deg', delay: '1.7s', size: '1.7rem' },
   { symbol: '/ɜː/', word: 'learn', top: '75%', right: '3%', color: '#181818', rotate: '-6deg', delay: '0.9s', size: '1.8rem' },
   { symbol: '/əʊ/', word: 'go', top: '82%', left: '6%', color: '#181818', rotate: '-8deg', delay: '0.4s', size: '1.6rem', hideOnMobile: true },
@@ -288,7 +284,6 @@ export function Home() {
   };
 
   const currentComment = STUDENT_LESSON_COMMENTS[activeCommentIdx];
-  const isFluencyPlaying = speakingWord === 'Fluency';
 
   return (
     <div
@@ -304,7 +299,6 @@ export function Home() {
         flexDirection: 'column',
       }}
     >
-      {/* Animações CSS para os símbolos flutuantes, header, entrada inicial e widget de comentários */}
       <style>{`
         html {
           scroll-behavior: smooth;
@@ -336,21 +330,6 @@ export function Home() {
             opacity: 1;
             transform: translateY(0);
           }
-        }
-        .header-nav-link {
-          text-decoration: none;
-          color: #181818;
-          font-weight: 700;
-          font-size: 0.92rem;
-          padding: 0.45rem 0.85rem;
-          border-radius: 10px;
-          border: 2px solid transparent;
-          transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
-        }
-        .header-nav-link:hover {
-          background-color: #F4EFE6;
-          border-color: #181818;
-          transform: translateY(-2px);
         }
         .header-doodle-btn {
           transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
@@ -406,11 +385,6 @@ export function Home() {
         .comment-text-fade {
           animation: commentPopIn 0.35s ease both;
         }
-        @media (max-width: 900px) {
-          .header-center-links {
-            display: none !important;
-          }
-        }
         @media (max-width: 1220px) {
           .ipa-floating-badge {
             opacity: 0.58 !important;
@@ -423,7 +397,7 @@ export function Home() {
         }
       `}</style>
 
-      {/* Símbolos IPA Flutuantes maiores e mais aparentes */}
+      {/* Símbolos IPA Flutuantes */}
       {FLOATING_IPA_SYMBOLS.map((item, idx) => (
         <button
           key={`${item.symbol}-${idx}`}
@@ -491,8 +465,8 @@ export function Home() {
               flexWrap: 'wrap',
             }}
           >
-            {/* Esquerda: Logo + Pílula Interativa de Pronúncia */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+            {/* Esquerda: Logo */}
+            <div style={{ display: 'flex', alignItems: 'center' }}>
               <Link
                 to="/"
                 style={{
@@ -504,53 +478,31 @@ export function Home() {
               >
                 <T4Logo variant="header" />
               </Link>
+            </div>
 
-              <button
-                type="button"
-                onClick={() => playPronunciation('Fluency')}
-                title="Ouvir pronúncia da palavra do dia"
+            {/* Direita: Cápsulas de Navegação Principal */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <Link
+                to="/nivelamento"
                 className="header-doodle-btn"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.45rem',
-                  backgroundColor: isFluencyPlaying ? '#FEE2E2' : '#FEF3C7',
+                  textDecoration: 'none',
                   color: '#181818',
-                  border: '2px solid #181818',
-                  borderRadius: '999px',
-                  padding: '0.35rem 0.85rem',
-                  fontSize: '0.8rem',
                   fontWeight: 800,
-                  cursor: 'pointer',
-                  boxShadow: '2px 2px 0px #181818',
+                  fontSize: '0.92rem',
+                  padding: '0.55rem 1.05rem',
+                  borderRadius: '11px',
+                  border: '2.5px solid #181818',
+                  backgroundColor: '#FEF3C7',
+                  boxShadow: '3px 3px 0px #181818',
                 }}
               >
-                <Volume2 size={15} color="#E05A67" />
-                <span>Fluency</span>
-                <span style={{ fontFamily: 'serif', color: '#E05A67', fontWeight: 900 }}>
-                  /ˈfluː.ən.si/
-                </span>
-              </button>
-            </div>
+                <Compass size={16} color="#E05A67" /> Trilha & Nivelamento
+              </Link>
 
-            {/* Centro: Navegação Rápida pela Página */}
-            <nav
-              className="header-center-links"
-              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-            >
-              <a href="#ipa-pratica" className="header-nav-link">
-                Sons IPA
-              </a>
-              <a href="#recursos" className="header-nav-link">
-                Plataforma
-              </a>
-              <a href="#sobre-nos" className="header-nav-link">
-                Pilares
-              </a>
-            </nav>
-
-            {/* Direita: Ações Principais */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <Link
                 to="/quem-somos"
                 className="header-doodle-btn"
@@ -712,6 +664,30 @@ export function Home() {
             >
               <span>Começar Agora</span>
               <ArrowRight size={20} />
+            </Link>
+
+            <Link
+              to="/nivelamento"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.6rem',
+                backgroundColor: '#FEF3C7',
+                color: '#181818',
+                border: '3px solid #181818',
+                borderRadius: '12px',
+                padding: '1rem 1.75rem',
+                fontWeight: 800,
+                fontSize: '1.05rem',
+                textDecoration: 'none',
+                boxShadow: '5px 5px 0px #181818',
+                transition: 'transform 0.15s ease',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-3px)')}
+              onMouseLeave={(e) => (e.currentTarget.style.transform = 'translateY(0)')}
+            >
+              <Compass size={19} color="#E05A67" />
+              <span>Descobrir Meu Nível</span>
             </Link>
 
             <Link
@@ -1102,7 +1078,6 @@ export function Home() {
               gap: '1.75rem',
             }}
           >
-            {/* Missão */}
             <RevealOnScroll delayMs={0}>
               <div
                 style={{
@@ -1139,7 +1114,6 @@ export function Home() {
               </div>
             </RevealOnScroll>
 
-            {/* Visão */}
             <RevealOnScroll delayMs={100}>
               <div
                 style={{
@@ -1176,7 +1150,6 @@ export function Home() {
               </div>
             </RevealOnScroll>
 
-            {/* Valores */}
             <RevealOnScroll delayMs={200}>
               <div
                 style={{
@@ -1231,7 +1204,6 @@ export function Home() {
           width: isCommentMinimized ? 'auto' : 'calc(100vw - 36px)',
         }}
       >
-        {/* Botão Flutuante WhatsApp */}
         <a
           href={WHATSAPP_URL}
           target="_blank"
@@ -1258,7 +1230,6 @@ export function Home() {
           <span>WhatsApp</span>
         </a>
 
-        {/* Balão de Comentários das Aulas */}
         <aside
           aria-label="Comentários dos alunos sobre as aulas"
           onMouseEnter={() => setIsCommentPaused(true)}
@@ -1299,7 +1270,6 @@ export function Home() {
                 boxShadow: '5px 5px 0px #181818',
               }}
             >
-              {/* Topo do balão */}
               <div
                 style={{
                   display: 'flex',
@@ -1348,7 +1318,6 @@ export function Home() {
                 </button>
               </div>
 
-              {/* Texto do comentário */}
               <p
                 key={activeCommentIdx}
                 className="comment-text-fade"
@@ -1365,7 +1334,6 @@ export function Home() {
                 “{currentComment.comment}”
               </p>
 
-              {/* Navegação entre comentários */}
               <div
                 style={{
                   display: 'flex',
@@ -1469,7 +1437,6 @@ export function Home() {
             paddingBottom: '2.5rem',
           }}
         >
-          {/* Coluna 1: Marca e Descrição */}
           <div>
             <div
               style={{
@@ -1489,12 +1456,19 @@ export function Home() {
             </p>
           </div>
 
-          {/* Coluna 2: Navegação */}
           <div>
             <h4 style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '1.15rem', color: '#FFFFFF' }}>
               Navegação
             </h4>
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+              <li>
+                <Link
+                  to="/nivelamento"
+                  style={{ color: '#D4D4D4', textDecoration: 'none', fontWeight: 600, fontSize: '0.95rem' }}
+                >
+                  Trilha & Nivelamento
+                </Link>
+              </li>
               <li>
                 <Link
                   to="/quem-somos"
@@ -1522,7 +1496,6 @@ export function Home() {
             </ul>
           </div>
 
-          {/* Coluna 3: Contato */}
           <div>
             <h4 style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '1.15rem', color: '#FFFFFF' }}>
               Contato
@@ -1556,7 +1529,6 @@ export function Home() {
           </div>
         </div>
 
-        {/* Linha de Copyright */}
         <div
           style={{
             maxWidth: '1040px',

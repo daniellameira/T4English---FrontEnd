@@ -14,6 +14,8 @@ import { StudentMaterials } from './pages/StudentMaterials';
 import { Exams } from './pages/Exams';
 import { SemesterReports } from './pages/SemesterReports';
 import { About } from './pages/About';
+import { StudentPerformancePage } from './pages/StudentPerformancePage';
+import { ExploreTrailPage } from './pages/ExploreTrailPage';
 
 function PrivateRoute({ children }: { children: JSX.Element }) {
   const { isAuthenticated } = useAuth();
@@ -29,7 +31,8 @@ export function App() {
           <Route path="/" element={<Home />} />
           <Route path="/quem-somos" element={<About />} />
           <Route path="/login" element={<Login />} />
-
+          <Route path="/nivelamento" element={<ExploreTrailPage />} />
+          
           {/* Rotas Protegidas */}
           <Route path="/dashboard/professor" element={<PrivateRoute><ProfessorDashboard /></PrivateRoute>} />
           <Route path="/dashboard/student" element={<PrivateRoute><StudentDashboard /></PrivateRoute>} />
@@ -38,7 +41,9 @@ export function App() {
           <Route path="/assignments" element={<PrivateRoute><Assignments /></PrivateRoute>} />
           <Route path="/exams" element={<PrivateRoute><Exams /></PrivateRoute>} />
           <Route path="/reports" element={<PrivateRoute><SemesterReports /></PrivateRoute>} />
-
+          <Route path="/student-performance" element={<StudentPerformancePage />} />
+          <Route path="/student-performance/:studentId" element={<StudentPerformancePage />} />
+          
           <Route path="/study-materials" element={<PrivateRoute><StudentMaterials /></PrivateRoute>} />
           <Route path="/lesson/:lessonId" element={<PrivateRoute><LessonViewer /></PrivateRoute>} />
 

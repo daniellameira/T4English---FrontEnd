@@ -2246,7 +2246,7 @@ export const COURSE_CATALOG: CourseLesson[] = [
     title: 'CELPIP Canada - Writing',
     theme: 'Writing',
     category: 'E-books',
-    embedUrl: 'https://canva.link/qj6w83u3716v3gg/view?embed',
+    embedUrl: 'https://www.canva.com/design/DAHDwRJS5Sg/rCdabslD8l5srdAsRlRVng/view?embed',
     isSequential: false,
   },
 ];
