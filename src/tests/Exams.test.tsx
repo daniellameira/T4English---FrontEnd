@@ -301,10 +301,15 @@ describe('Exams Page — Provas e Avaliações', () => {
       fireEvent.click(await screen.findByRole('button', { name: /Entregas \(1\)/i }));
 
       const gradeInput = await screen.findByLabelText('Nota de Maria Souza');
-      fireEvent.change(gradeInput, { target: { value: '12' } });
-      fireEvent.click(screen.getByRole('button', { name: /Salvar Nota/i }));
+      for (const invalidGrade of ['-1', '11']) {
+        fireEvent.change(gradeInput, { target: { value: invalidGrade } });
+        fireEvent.click(screen.getByRole('button', { name: /Salvar Nota/i }));
 
-      expect(await screen.findByText(/Informe uma nota válida entre 0 e 10\./i)).toBeInTheDocument();
+        expect(
+          await screen.findByText(/Informe uma nota válida entre 0 e 10\./i)
+        ).toBeInTheDocument();
+      }
+
       expect(api.post).not.toHaveBeenCalled();
     });
   });

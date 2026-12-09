@@ -8,6 +8,8 @@ import {
   Clock,
   MessageSquare,
   Lock,
+  Maximize2,
+  X,
 } from 'lucide-react';
 import {
   COURSE_CATALOG,
@@ -44,11 +46,36 @@ function isMeaningfulFeedback(text: string): boolean {
   return wordsWithLetters.length >= 3;
 }
 
+function getEmbedSrc(embedContent: string): string {
+  let src = embedContent.trim();
+
+  if (src.includes('<')) {
+    src =
+      new DOMParser()
+        .parseFromString(src, 'text/html')
+        .querySelector('iframe')
+        ?.getAttribute('src')
+        ?.trim() ?? '';
+  }
+
+  if (!src) return '';
+
+  try {
+    const url = new URL(src, window.location.origin);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
 export function LessonViewer() {
   const { lessonId } = useParams();
   const navigate = useNavigate();
 
   const material = COURSE_CATALOG.find((l) => l.id === lessonId);
+  const isEbook = material?.category === 'E-books';
+  const embedSrc =
+    material && isEbook ? getEmbedSrc(material.embedUrl) : material?.embedUrl ?? '';
   const nextLesson = material ? getNextSequentialLesson(material) : null;
 
   const [isCompleted, setIsCompleted] = useState(false);
@@ -59,6 +86,7 @@ export function LessonViewer() {
   const [errorMessage, setErrorMessage] = useState('');
   const [isCheckingAccess, setIsCheckingAccess] = useState(true);
   const [isEbookBlocked, setIsEbookBlocked] = useState(false);
+  const [isReaderExpanded, setIsReaderExpanded] = useState(false);
   const [celebrationMilestone, setCelebrationMilestone] = useState<MilestonePercent | null>(null);
 
   // Reinicia estados e valida acesso/progresso sempre que a aula ou e-book (lessonId) mudar
@@ -73,11 +101,9 @@ export function LessonViewer() {
     setIsCompleted(false);
     setIsEbookBlocked(false);
     setCelebrationMilestone(null);
-    setTimeLeft(60);
+    setTimeLeft(isEbook ? 0 : 60);
     setFeedback('');
     setErrorMessage('');
-
-    const isEbook = material.category === 'E-books';
 
     Promise.all([
       api.get<string[]>('/Lesson/progress/me').catch(() => ({ data: [] as string[] })),
@@ -130,15 +156,26 @@ export function LessonViewer() {
     return () => {
       isMounted = false;
     };
-  }, [lessonId, material, navigate]);
+  }, [lessonId, material, isEbook, navigate]);
+
+  useEffect(() => {
+    if (!isReaderExpanded) return;
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsReaderExpanded(false);
+    };
+
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [isReaderExpanded]);
 
   // Temporizador de 60 segundos
   useEffect(() => {
-    if (!isCheckingAccess && !isEbookBlocked && timeLeft > 0 && !isCompleted) {
+    if (!isEbook && !isCheckingAccess && !isEbookBlocked && timeLeft > 0 && !isCompleted) {
       const timerId = setTimeout(() => setTimeLeft((prev) => prev - 1), 1000);
       return () => clearTimeout(timerId);
     }
-  }, [timeLeft, isCompleted, isCheckingAccess, isEbookBlocked]);
+  }, [isEbook, timeLeft, isCompleted, isCheckingAccess, isEbookBlocked]);
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -149,7 +186,12 @@ export function LessonViewer() {
   const trimmedFeedbackLength = feedback.trim().length;
   const hasMinLength = trimmedFeedbackLength >= MIN_FEEDBACK_LENGTH;
   const hasValidFeedback = isMeaningfulFeedback(feedback);
-  const canComplete = timeLeft === 0 && hasValidFeedback && !isCompleted && !isSubmitting;
+  const canComplete =
+    (isEbook || (timeLeft === 0 && hasValidFeedback)) &&
+    !isCompleted &&
+    !isSubmitting &&
+    !isCheckingAccess &&
+    !isEbookBlocked;
 
   const handleMarkAsCompleted = async () => {
     if (!lessonId || !material || !canComplete) return;
@@ -384,49 +426,110 @@ export function LessonViewer() {
         </div>
       </div>
 
-      {/* QUADRO DO SLIDE (IFRAME) */}
-      <div
-        style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '16px',
-          border: '4px solid #181818',
-          overflow: 'hidden',
-          boxShadow: '10px 10px 0px #181818',
-          marginTop: '-1rem',
-        }}
-      >
+      {isEbook ? (
+        <section className="ebook-reader" aria-label={`Leitura de ${material.title}`}>
+          <div className="ebook-book-shell">
+            <div className="ebook-book-cover">
+              <div className="ebook-book-spine" aria-hidden="true" />
+              <iframe
+                loading="lazy"
+                className="ebook-book-iframe"
+                src={embedSrc}
+                allowFullScreen
+                title={material.title}
+              />
+            </div>
+          </div>
+          <div className="ebook-reader-actions">
+            <button
+              type="button"
+              className="ebook-expand-button"
+              onClick={() => setIsReaderExpanded(true)}
+              aria-label="Ampliar leitura do e-book"
+            >
+              <Maximize2 size={18} />
+              Ampliar leitura
+            </button>
+          </div>
+          {isReaderExpanded && (
+            <div
+              className="ebook-expanded-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) setIsReaderExpanded(false);
+              }}
+            >
+              <section
+                className="ebook-expanded-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Leitura ampliada de ${material.title}`}
+              >
+                <header className="ebook-expanded-header">
+                  <h2>{material.title}</h2>
+                  <button
+                    type="button"
+                    className="ebook-close-button"
+                    onClick={() => setIsReaderExpanded(false)}
+                    aria-label="Fechar leitura ampliada"
+                  >
+                    <X size={22} />
+                  </button>
+                </header>
+                <iframe
+                  className="ebook-expanded-iframe"
+                  src={embedSrc}
+                  allowFullScreen
+                  title={`${material.title} - leitura ampliada`}
+                />
+              </section>
+            </div>
+          )}
+        </section>
+      ) : (
         <div
           style={{
-            position: 'relative',
-            width: '100%',
-            height: 0,
-            paddingTop: '56.25%',
-            paddingBottom: 0,
+            backgroundColor: '#FFFFFF',
+            borderRadius: '16px',
+            border: '4px solid #181818',
             overflow: 'hidden',
-            willChange: 'transform',
+            boxShadow: '10px 10px 0px #181818',
+            marginTop: '-1rem',
           }}
         >
-          <iframe
-            loading="lazy"
+          <div
             style={{
-              position: 'absolute',
+              position: 'relative',
               width: '100%',
-              height: '100%',
-              top: 0,
-              left: 0,
-              border: 'none',
-              padding: 0,
-              margin: 0,
+              height: 0,
+              paddingTop: '56.25%',
+              paddingBottom: 0,
+              overflow: 'hidden',
+              willChange: 'transform',
             }}
-            src={material.embedUrl}
-            allowFullScreen
-            title={material.title}
-          ></iframe>
+          >
+            <iframe
+              loading="lazy"
+              style={{
+                position: 'absolute',
+                width: '100%',
+                height: '100%',
+                top: 0,
+                left: 0,
+                border: 'none',
+                padding: 0,
+                margin: 0,
+              }}
+              src={material.embedUrl}
+              allowFullScreen
+              title={material.title}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* CAMPO DE FEEDBACK OBRIGATÓRIO (EXIBIDO ANTES DE CONCLUIR) */}
-      {!isCompleted && !isCheckingAccess && (
+      {!isEbook && !isCompleted && !isCheckingAccess && (
         <div
           style={{
             backgroundColor: '#FFFFFF',
@@ -512,27 +615,26 @@ export function LessonViewer() {
             </p>
           )}
 
-          {errorMessage && (
-            <div
-              role="alert"
-              style={{
-                marginTop: '0.85rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                backgroundColor: '#FEE2E2',
-                color: '#DC2626',
-                border: '2px solid #DC2626',
-                borderRadius: '8px',
-                padding: '0.65rem 0.9rem',
-                fontSize: '0.88rem',
-                fontWeight: 700,
-              }}
-            >
-              <AlertCircle size={17} />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+        </div>
+      )}
+      {errorMessage && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            backgroundColor: '#FEE2E2',
+            color: '#DC2626',
+            border: '2px solid #DC2626',
+            borderRadius: '8px',
+            padding: '0.65rem 0.9rem',
+            fontSize: '0.88rem',
+            fontWeight: 700,
+          }}
+        >
+          <AlertCircle size={17} />
+          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -591,13 +693,15 @@ export function LessonViewer() {
                 opacity: canComplete ? 1 : 0.75,
               }}
             >
-              {timeLeft > 0 ? <Clock size={20} /> : <CheckCircle size={20} />}
+              {!isEbook && timeLeft > 0 ? <Clock size={20} /> : <CheckCircle size={20} />}
               {isSubmitting
                 ? 'Salvando...'
-                : timeLeft > 0
+                : !isEbook && timeLeft > 0
                 ? `Disponível em ${formatTime(timeLeft)}`
-                : !hasValidFeedback
+                : !isEbook && !hasValidFeedback
                 ? `Preencha o feedback (${trimmedFeedbackLength}/${MIN_FEEDBACK_LENGTH})`
+                : isEbook
+                ? 'Marcar como Lido'
                 : 'Marcar como Concluído'}
             </button>
           ) : (

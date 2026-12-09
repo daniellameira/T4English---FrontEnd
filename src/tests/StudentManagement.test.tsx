@@ -219,6 +219,48 @@ describe('Página StudentManagement (Gestão Completa e Assiduidade Automática)
     });
   });
 
+  it('CREATE: exibe as mensagens da API para e-mail inválido e duplicado', async () => {
+    setupDefaultApi();
+    renderStudentManagement();
+
+    await waitFor(() => {
+      expect(screen.getByText('Larissa Almeida')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Novo Aluno/i }));
+    fireEvent.change(screen.getByLabelText(/Nome Completo/i), {
+      target: { value: 'Aluno de Teste' },
+    });
+    const emailInput = screen.getByLabelText(/E-mail de Acesso/i) as HTMLInputElement;
+    fireEvent.change(emailInput, { target: { value: 'aluno@sem-dominio' } });
+    fireEvent.change(screen.getByLabelText(/Senha Provisória/i), {
+      target: { value: 'Senha@123' },
+    });
+
+    vi.mocked(api.post).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { data: { message: 'Formato de e-mail inválido.' } },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Cadastrar Aluno/i }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Formato de e-mail inválido.');
+    expect(api.post).toHaveBeenCalledWith('/Student', {
+      name: 'Aluno de Teste',
+      email: 'aluno@sem-dominio',
+      initialPassword: 'Senha@123',
+      subLevelId: null,
+    });
+
+    fireEvent.change(emailInput, { target: { value: 'aluno@t4english.com' } });
+    vi.mocked(api.post).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { data: { message: 'E-mail já cadastrado.' } },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Cadastrar Aluno/i }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('E-mail já cadastrado.');
+  });
+
   it('UPDATE (Cadeado de Proteção): deve abrir nome, e-mail e senha bloqueados e permitir destravar para edição', async () => {
     setupDefaultApi();
     (api.put as any).mockResolvedValue({ data: {} });

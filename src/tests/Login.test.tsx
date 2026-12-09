@@ -129,4 +129,26 @@ describe('Página Login (Perfis de Acesso e Interações)', () => {
     expect((screen.getByPlaceholderText('••••••••') as HTMLInputElement).value).toBe('000000');
     expect(loginMock).not.toHaveBeenCalled();
   });
+
+  it('deve indicar falha de conexão quando a API não responde', async () => {
+    vi.mocked(api.post).mockRejectedValue(new Error('Network Error'));
+
+    renderLogin();
+
+    fireEvent.change(screen.getByPlaceholderText('seu@email.com'), {
+      target: { value: 'aluno@t4english.com' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), {
+      target: { value: 'Senha123!' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Entrar$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Não foi possível conectar ao servidor.'
+      );
+    });
+    expect(loginMock).not.toHaveBeenCalled();
+  });
 });

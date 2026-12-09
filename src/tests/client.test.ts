@@ -47,4 +47,46 @@ describe('interceptor de resposta da API', () => {
     expect(localStorage.getItem('@T4English:token')).toBe('existing-token');
     expect(localStorage.getItem('@T4English:user')).toBe('{"name":"Existing user"}');
   });
+
+  it('envia o token JWT no cabeçalho Authorization', async () => {
+    api.defaults.adapter = async (config) => ({
+      data: { ok: true },
+      status: 200,
+      statusText: 'OK',
+      headers: new AxiosHeaders(),
+      config,
+    });
+
+    const response = await api.get('/Student');
+    expect(response.config.headers.get('Authorization')).toBe('Bearer existing-token');
+  });
+
+  it('propaga 403 sem apagar a sessão do usuário', async () => {
+    window.history.replaceState(null, '', '/students');
+    api.defaults.adapter = async (config) => {
+      const response = {
+        data: { message: 'Acesso proibido.' },
+        status: 403,
+        statusText: 'Forbidden',
+        headers: new AxiosHeaders(),
+        config,
+      };
+
+      throw new AxiosError(
+        'Request failed with status code 403',
+        AxiosError.ERR_BAD_REQUEST,
+        config,
+        undefined,
+        response
+      );
+    };
+
+    await expect(api.post('/Student', {})).rejects.toMatchObject({
+      response: { status: 403, data: { message: 'Acesso proibido.' } },
+    });
+
+    expect(localStorage.getItem('@T4English:token')).toBe('existing-token');
+    expect(localStorage.getItem('@T4English:user')).toBe('{"name":"Existing user"}');
+    expect(window.location.pathname).toBe('/students');
+  });
 });

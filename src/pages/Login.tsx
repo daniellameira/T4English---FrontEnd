@@ -6,9 +6,11 @@ import { Lock, Mail, AlertCircle, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 
 function extractLoginErrorMessage(err: unknown): string {
   const fallback = 'E-mail ou senha inválidos. Verifique suas credenciais e tente novamente.';
+  const connectionError =
+    'Não foi possível conectar ao servidor. Verifique se a API está em execução e tente novamente.';
 
   if (typeof err !== 'object' || err === null || !('response' in err)) {
-    return fallback;
+    return connectionError;
   }
 
   const responseData = (
@@ -18,6 +20,8 @@ function extractLoginErrorMessage(err: unknown): string {
       };
     }
   ).response?.data;
+
+  if (!responseData) return connectionError;
 
   if (typeof responseData === 'string' && responseData.trim().length > 0) {
     return responseData;

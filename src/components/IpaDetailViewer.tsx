@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { Volume2, Info, Sparkles, Filter } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Volume2, Info, Sparkles, Filter, Gauge, Play, Square } from 'lucide-react';
 import {
   IPA_PHONEMES,
   IPA_SUBGROUP_STYLES,
@@ -7,22 +7,99 @@ import {
   type IpaPhoneme,
   type IpaSubGroup,
 } from '../data/ipaCatalog';
+import {
+  speakEnglish,
+  stopEnglishSpeech,
+  type SpeechSpeed,
+} from '../utils/pronunciation';
 
 export function IpaDetailViewer() {
   const [selectedPhoneme, setSelectedPhoneme] = useState<IpaPhoneme>(IPA_PHONEMES[1]); // /i:/
   const [activeFilter, setActiveFilter] = useState<'all' | IpaCategory>('all');
   const [speakingText, setSpeakingText] = useState<string | null>(null);
+  const [speechSpeed, setSpeechSpeed] = useState<SpeechSpeed>('normal');
+  const [isPlayingSequence, setIsPlayingSequence] = useState(false);
+
+  const sequenceRunIdRef = useRef(0);
+
+  // Garante carregamento inicial da lista de vozes do navegador e limpa áudio ao sair da tela
+  useEffect(() => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+    }
+
+    return () => {
+      sequenceRunIdRef.current += 1;
+      stopEnglishSpeech();
+    };
+  }, []);
+
+  const stopAllAudio = () => {
+    sequenceRunIdRef.current += 1;
+    setIsPlayingSequence(false);
+    setSpeakingText(null);
+    stopEnglishSpeech();
+  };
 
   const speakWord = (word: string) => {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(word);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.88;
-    setSpeakingText(word);
-    utterance.onend = () => setSpeakingText(null);
-    utterance.onerror = () => setSpeakingText(null);
-    window.speechSynthesis.speak(utterance);
+    sequenceRunIdRef.current += 1;
+    setIsPlayingSequence(false);
+
+    speakEnglish(word, {
+      speed: speechSpeed,
+      onStart: () => setSpeakingText(word),
+      onEnd: () => setSpeakingText((prev) => (prev === word ? null : prev)),
+    });
+  };
+
+  const speakAllExamplesSequentially = async () => {
+    if (isPlayingSequence) {
+      stopAllAudio();
+      return;
+    }
+
+    const runId = sequenceRunIdRef.current + 1;
+    sequenceRunIdRef.current = runId;
+    setIsPlayingSequence(true);
+
+    const wordsToRead = selectedPhoneme.examples;
+
+    for (let i = 0; i < wordsToRead.length; i += 1) {
+      if (sequenceRunIdRef.current !== runId) return;
+
+      const word = wordsToRead[i];
+      await new Promise<void>((resolve) => {
+        speakEnglish(word, {
+          speed: speechSpeed,
+          onStart: () => {
+            if (sequenceRunIdRef.current === runId) {
+              setSpeakingText(word);
+            }
+          },
+          onEnd: () => {
+            if (sequenceRunIdRef.current === runId) {
+              setSpeakingText(null);
+            }
+            resolve();
+          },
+        });
+      });
+
+      // Pausa didática entre uma palavra e outra
+      if (i < wordsToRead.length - 1 && sequenceRunIdRef.current === runId) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 650));
+      }
+    }
+
+    if (sequenceRunIdRef.current === runId) {
+      setIsPlayingSequence(false);
+      setSpeakingText(null);
+    }
+  };
+
+  const handleSelectPhoneme = (item: IpaPhoneme) => {
+    stopAllAudio();
+    setSelectedPhoneme(item);
   };
 
   const filteredPhonemes = useMemo(() => {
@@ -41,6 +118,7 @@ export function IpaDetailViewer() {
   );
 
   const selectedStyle = IPA_SUBGROUP_STYLES[selectedPhoneme.subGroup];
+  const isMainWordPlaying = speakingText === selectedPhoneme.mainWord;
 
   const filterTitleMap: Record<'all' | IpaCategory, string> = {
     all: 'Todos os Sons (44)',
@@ -64,26 +142,114 @@ export function IpaDetailViewer() {
           Tabela de Sons IPA
         </h1>
         <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>
-          Explore os sons, veja o nome de cada símbolo fonético e pratique com as palavras de exemplo.
+          Explore os sons, veja como articular cada símbolo fonético e pratique com pronúncia pausada.
         </p>
 
+        {/* Barra de Dica + Seletor de Ritmo da Pronúncia */}
         <div
           style={{
-            display: 'inline-flex',
+            display: 'flex',
+            justifyContent: 'space-between',
             alignItems: 'center',
-            gap: '0.5rem',
-            backgroundColor: '#FFFFFF',
-            border: '2px solid #181818',
-            borderRadius: '10px',
-            padding: '0.55rem 1rem',
-            boxShadow: '3px 3px 0px #181818',
-            fontSize: '0.9rem',
+            flexWrap: 'wrap',
+            gap: '0.85rem',
           }}
         >
-          <Sparkles size={16} color="#E05A67" />
-          <span>
-            <strong>Dica:</strong> selecione um símbolo abaixo e clique nos botões de áudio acima para ouvir e praticar.
-          </span>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              backgroundColor: '#FFFFFF',
+              border: '2px solid #181818',
+              borderRadius: '10px',
+              padding: '0.55rem 1rem',
+              boxShadow: '3px 3px 0px #181818',
+              fontSize: '0.9rem',
+            }}
+          >
+            <Sparkles size={16} color="#E05A67" />
+            <span>
+              <strong>Dica:</strong> escolha um símbolo abaixo e ouça no ritmo ideal para treinar sua fala.
+            </span>
+          </div>
+
+          {/* Controle de Velocidade */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              backgroundColor: '#F4EFE6',
+              border: '2px solid #181818',
+              borderRadius: '12px',
+              padding: '0.3rem 0.45rem',
+              boxShadow: '3px 3px 0px #181818',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.3rem',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                padding: '0 0.35rem',
+                color: '#181818',
+              }}
+            >
+              <Gauge size={15} color="#E05A67" />
+              Ritmo:
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                stopAllAudio();
+                setSpeechSpeed('normal');
+              }}
+              style={{
+                padding: '0.32rem 0.7rem',
+                borderRadius: '8px',
+                border:
+                  speechSpeed === 'normal'
+                    ? '2px solid #181818'
+                    : '2px solid transparent',
+                backgroundColor:
+                  speechSpeed === 'normal' ? '#FFFFFF' : 'transparent',
+                color: '#181818',
+                fontWeight: 800,
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+              }}
+            >
+              Pausado (0.7x)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                stopAllAudio();
+                setSpeechSpeed('slow');
+              }}
+              style={{
+                padding: '0.32rem 0.7rem',
+                borderRadius: '8px',
+                border:
+                  speechSpeed === 'slow'
+                    ? '2px solid #181818'
+                    : '2px solid transparent',
+                backgroundColor:
+                  speechSpeed === 'slow' ? '#FEF3C7' : 'transparent',
+                color: '#181818',
+                fontWeight: 800,
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+              }}
+            >
+              Bem Lento (0.5x)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -141,15 +307,17 @@ export function IpaDetailViewer() {
                 >
                   {selectedStyle.label}
                 </span>
-                <span
-                  style={{
-                    fontSize: '1.15rem',
-                    fontWeight: 800,
-                    color: '#E05A67',
-                  }}
-                >
-                  {selectedPhoneme.name}
-                </span>
+                {selectedPhoneme.name && (
+                  <span
+                    style={{
+                      fontSize: '1.15rem',
+                      fontWeight: 800,
+                      color: '#E05A67',
+                    }}
+                  >
+                    {selectedPhoneme.name}
+                  </span>
+                )}
               </div>
 
               <div
@@ -170,18 +338,20 @@ export function IpaDetailViewer() {
             onClick={() => speakWord(selectedPhoneme.mainWord)}
             title={`Ouvir "${selectedPhoneme.mainWord}"`}
             style={{
-              width: '48px',
-              height: '48px',
+              width: '50px',
+              height: '50px',
               borderRadius: '50%',
-              backgroundColor: '#E05A67',
+              backgroundColor: isMainWordPlaying ? '#181818' : '#E05A67',
               color: '#FFFFFF',
               border: '2.5px solid #181818',
-              boxShadow: '3px 3px 0px #181818',
+              boxShadow: isMainWordPlaying ? '1px 1px 0px #181818' : '3px 3px 0px #181818',
+              transform: isMainWordPlaying ? 'translate(2px, 2px)' : 'none',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0,
+              transition: 'all 0.15s ease',
             }}
           >
             <Volume2 size={22} />
@@ -223,9 +393,52 @@ export function IpaDetailViewer() {
         </div>
 
         <div>
-          <div style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '0.6rem' }}>
-            Exemplos de palavras
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '0.65rem',
+            }}
+          >
+            <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+              Exemplos de palavras
+            </span>
+
+            <button
+              type="button"
+              onClick={speakAllExamplesSequentially}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                backgroundColor: isPlayingSequence ? '#FEE2E2' : '#F4EFE6',
+                color: '#181818',
+                border: '2px solid #181818',
+                borderRadius: '8px',
+                padding: '0.3rem 0.7rem',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                boxShadow: '2px 2px 0px #181818',
+              }}
+            >
+              {isPlayingSequence ? (
+                <>
+                  <Square size={12} fill="#E05A67" color="#E05A67" />
+                  <span>Parar leitura</span>
+                </>
+              ) : (
+                <>
+                  <Play size={13} fill="#E05A67" color="#E05A67" />
+                  <span>Ouvir todos pausadamente</span>
+                </>
+              )}
+            </button>
           </div>
+
           <div
             style={{
               display: 'grid',
@@ -252,7 +465,9 @@ export function IpaDetailViewer() {
                     fontSize: '0.95rem',
                     color: '#181818',
                     cursor: 'pointer',
-                    boxShadow: '2px 2px 0px #181818',
+                    boxShadow: isPlaying ? '1px 1px 0px #181818' : '2px 2px 0px #181818',
+                    transform: isPlaying ? 'translate(1px, 1px)' : 'none',
+                    transition: 'all 0.15s ease',
                   }}
                 >
                   <span>{word}</span>
@@ -261,7 +476,7 @@ export function IpaDetailViewer() {
                       width: '28px',
                       height: '28px',
                       borderRadius: '50%',
-                      backgroundColor: '#E05A67',
+                      backgroundColor: isPlaying ? '#181818' : '#E05A67',
                       color: '#FFFFFF',
                       border: '1.5px solid #181818',
                       display: 'flex',
@@ -416,7 +631,7 @@ export function IpaDetailViewer() {
         </div>
       </div>
 
-      {/* GRADE COLORIDA DOS 44 SÍMBOLOS IPA (APENAS SÍMBOLO + NOME, SEM ÁUDIO AO CLICAR) */}
+      {/* GRADE COLORIDA DOS 44 SÍMBOLOS IPA */}
       <div
         style={{
           display: 'grid',
@@ -432,7 +647,7 @@ export function IpaDetailViewer() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setSelectedPhoneme(item)}
+              onClick={() => handleSelectPhoneme(item)}
               style={{
                 backgroundColor: styleInfo.bg,
                 border: isSelected ? '3px solid #E05A67' : '2.5px solid #181818',
@@ -461,22 +676,24 @@ export function IpaDetailViewer() {
                 {item.symbol}
               </span>
 
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 800,
-                  color: '#181818',
-                  backgroundColor: 'rgba(255, 255, 255, 0.85)',
-                  lineHeight: 1.15,
-                  maxWidth: '100%',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-                title={item.name}
-              >
-                {item.name}
-              </span>
+              {item.name && (
+                <span
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    color: '#181818',
+                    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+                    lineHeight: 1.15,
+                    maxWidth: '100%',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={item.name}
+                >
+                  {item.name}
+                </span>
+              )}
             </button>
           );
         })}

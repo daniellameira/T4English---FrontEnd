@@ -64,7 +64,8 @@ vi.mock('../data/courseCatalog', () => {
       title: 'CELPIP Canada - Writing',
       theme: 'Writing',
       category: 'E-books',
-      embedUrl: 'https://example.com/ebook',
+      embedUrl:
+        '<div style="position:relative"><iframe src="https://www.canva.com/design/example/view?embed"></iframe></div>',
       isSequential: false,
     },
   ];
@@ -444,17 +445,25 @@ describe('Página LessonViewer (Módulos, Sequência, Temporizador, Feedback, Ma
     expect(screen.getByText('Leitura do E-book')).toBeInTheDocument();
     expect(screen.getByText('CELPIP Canada - Writing')).toBeInTheDocument();
     expect(screen.queryByText('E-book Bloqueado')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Feedback do Conteúdo/i)).not.toBeInTheDocument();
+    expect(screen.getByTitle('CELPIP Canada - Writing')).toHaveAttribute(
+      'src',
+      'https://www.canva.com/design/example/view?embed'
+    );
 
-    advanceTimer60Seconds();
+    fireEvent.click(screen.getByRole('button', { name: /Ampliar leitura do e-book/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar leitura ampliada/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    const feedbackInput = screen.getByLabelText(/Feedback do Conteúdo/i);
-    fireEvent.change(feedbackInput, {
-      target: { value: 'Excelente e-book com ótimos exemplos para prática de Writing!' },
-    });
-
-    const completeButton = screen.getByRole('button', { name: /Marcar como Concluído/i });
-    expect(completeButton).not.toBeDisabled();
+    const completeButton = screen.getByRole('button', { name: /Marcar como Lido/i });
+    expect(completeButton.disabled).toBe(false);
     fireEvent.click(completeButton);
+
+    expect(api.post).toHaveBeenCalledWith(
+      '/Lesson/catalog/CELPIP%20Canada%20-%20Writing/complete',
+      { feedback: '' }
+    );
 
     vi.useRealTimers();
 
